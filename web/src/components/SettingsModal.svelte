@@ -8,6 +8,7 @@
   import ThemePicker from './ThemePicker.svelte';
   import ToggleRow from './ToggleRow.svelte';
   import ApiTokenSettings from './settings/ApiTokenSettings.svelte';
+  import HealthSettings from './settings/HealthSettings.svelte';
   import YtDlpSettings from './settings/YtDlpSettings.svelte';
 
   interface Props {
@@ -83,6 +84,7 @@
       </select>
     </label>
   </section>
+  <HealthSettings />
   <YtDlpSettings />
   <ApiTokenSettings />
 </Modal>
