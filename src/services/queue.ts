@@ -1065,7 +1065,7 @@ export class JobQueueManager extends EventEmitter {
           };
           job.finishedAt = new Date().toISOString();
           job.autoRetries = undefined;
-          this.history?.record(job);
+          this.recordInHistory(job);
           this.liveHeaders.delete(job.id);
           this.livePasswords.delete(job.id);
           this.appendLog(job, `Completed -> ${job.destinationRemote}`);
@@ -1471,6 +1471,15 @@ export class JobQueueManager extends EventEmitter {
     job.uploadDir = path.relative(jobStagingDir, uploadSourceDir);
     await this.store.save(this.jobs);
     await this.uploadStagedFiles(job, uploadSourceDir, signal);
+  }
+
+  /** The upload has already succeeded here, so a database error must not change the outcome. */
+  private recordInHistory(job: Job): void {
+    try {
+      this.history?.record(job);
+    } catch (err) {
+      console.error('Failed to record the transfer in the history:', err);
+    }
   }
 
   private async renameMediaFiles(job: Job, dir: string): Promise<void> {
