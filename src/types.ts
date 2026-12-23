@@ -198,6 +198,20 @@ export interface YearReview {
   months: number[];
 }
 
+export type HealthState = 'ok' | 'warning' | 'failed' | 'off';
+
+export interface HealthCheck {
+  id: string;
+  name: string;
+  state: HealthState;
+  detail: string;
+}
+
+export interface HealthReport {
+  checkedAt: string;
+  checks: HealthCheck[];
+}
+
 export interface DuplicateMatch {
   url: string;
   state: 'active' | 'completed';

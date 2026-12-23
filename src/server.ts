@@ -11,14 +11,16 @@ import {
   registerHttpSecurity,
 } from './middleware/http-security';
 import { registerExternalApi } from './routes/external';
+import { redirectToDrive, registerInsights } from './routes/insights';
 import { registerUploads } from './routes/uploads';
 import { ApiTokenStore } from './services/api-tokens';
+import { HealthMonitor } from './services/health';
 import { hasAnyMediaRefreshTarget, refreshMediaTargets } from './services/media-refresh';
 import { planMediaName } from './services/media-naming';
 import { hasConfiguredNotificationChannel } from './services/notifications';
 import { PresetStore } from './services/presets';
 import { DuplicateTransferError, JobQueueManager } from './services/queue';
-import { createDriveDirectory, findDriveUrl, listDriveDirectories } from './services/rclone';
+import { createDriveDirectory, listDriveDirectories } from './services/rclone';
 import { JobStore, verifyWritableDirectory } from './services/store';
 import { SystemStatsCollector } from './services/system-stats';
 import { UploadReceiver } from './services/uploads';
@@ -52,6 +54,7 @@ export interface BuildAppOptions {
 export async function buildApp(opts: BuildAppOptions): Promise<{
   app: FastifyInstance;
   closeSseClients: () => void;
+  health: HealthMonitor;
 }> {
   const { config, queue } = opts;
 
@@ -84,8 +87,12 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
     clearInterval(cleanupTimer);
     presets.close();
     tokens.close();
+    health.close();
   });
   registerExternalApi(app, { queue, presets, tokens });
+
+  const health = new HealthMonitor(config, () => queue.getDiskStatus());
+  registerInsights(app, { config, queue, health });
 
   const receiver = new UploadReceiver({
     stagingDir: config.stagingDir,
@@ -112,8 +119,6 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
     const disk = await queue.getDiskStatus().catch(() => ({ freeBytes: 0, totalBytes: 0 }));
     return statsCollector.collect(disk);
   });
-
-  app.get('/api/stats/lifetime', async () => queue.getHistory().lifetime());
 
   app.get('/api/config', async () => {
     const disk = await queue.getDiskStatus().catch(() => ({ freeBytes: 0, totalBytes: 0 }));
@@ -376,16 +381,10 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
     if (job?.status !== 'completed') {
       return reply.code(404).send({ error: 'That transfer is not finished or was removed' });
     }
-    const url =
-      (job.uploadedPath &&
-        (await findDriveUrl(config, `${job.destinationRemote}/${job.uploadedPath}`))) ||
-      (await findDriveUrl(config, job.destinationRemote));
-    if (!url) {
-      return reply
-        .code(404)
-        .send({ error: 'This file was moved or deleted, or the remote is not Google Drive' });
-    }
-    return reply.redirect(url);
+    return redirectToDrive(reply, config, {
+      destination: job.destinationRemote,
+      uploadedPath: job.uploadedPath,
+    });
   });
 
   app.delete<{ Params: { id: string } }>('/api/jobs/:id', async (request, reply) => {
@@ -485,7 +484,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
     sseClients.clear();
   };
 
-  return { app, closeSseClients };
+  return { app, closeSseClients, health };
 }
 
 async function main(): Promise<void> {
@@ -497,7 +496,7 @@ async function main(): Promise<void> {
   const queue = new JobQueueManager(config, store);
   await queue.init();
 
-  const { app, closeSseClients } = await buildApp({ config, queue });
+  const { app, closeSseClients, health } = await buildApp({ config, queue });
 
   let shuttingDown = false;
   const shutdown = async () => {
@@ -514,6 +513,7 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => void shutdown());
 
   await app.listen({ port: config.port, host: config.host });
+  health.startDaily();
 }
 
 if (require.main === module) {
