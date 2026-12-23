@@ -18,7 +18,6 @@ import type {
   Job,
   JobProgress,
   JobSource,
-  LifetimeStats,
   ResolvedTarget,
 } from '../types';
 import { parseChecksum, verifyChecksum } from '../utils/checksum';
@@ -312,8 +311,9 @@ export class JobQueueManager extends EventEmitter {
     return this.resolverRegistry;
   }
 
-  getLifetimeStats(): LifetimeStats | undefined {
-    return this.history?.lifetime();
+  getHistory(): TransferHistory {
+    if (!this.history) throw new Error('The queue has not started');
+    return this.history;
   }
 
   async init(): Promise<void> {
@@ -1551,6 +1551,7 @@ export class JobQueueManager extends EventEmitter {
     job.uploadedPath ??= describeUpload(await listRemainingFiles(uploadSourceDir), job);
     this.appendLog(job, `Running rclone move -> ${job.destinationRemote}`);
     this.emitJob(job, true);
+    const startedAt = Date.now();
 
     await runRcloneMove(
       this.config,
@@ -1573,6 +1574,7 @@ export class JobQueueManager extends EventEmitter {
     );
 
     await assertNoSkippedFiles(uploadSourceDir, job.destinationRemote);
+    job.uploadMs = Date.now() - startedAt;
   }
 
   private async runYtDlp(

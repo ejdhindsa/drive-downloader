@@ -384,7 +384,7 @@ describe('transfers finished before the upgrade', () => {
     await fs.writeFile(path.join(dataDir, 'jobs.json'), JSON.stringify([{ ...legacy, progress }]));
 
     await harness.restart();
-    expect(harness.queue.getLifetimeStats()).toMatchObject({ transfers: 1, bytes: 500 });
+    expect(harness.queue.getHistory().lifetime()).toMatchObject({ transfers: 1, bytes: 500 });
     await expect(harness.enqueue({ urls: [URL_A] })).rejects.toThrow(/already downloaded/);
   });
 });

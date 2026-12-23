@@ -23,6 +23,7 @@ it('adds up transfers, and ignores tiny files when naming the fastest', async ()
         sizeBytes,
         downloadMs,
         finishedAt,
+        headers: [] as Job['headers'],
       } as Job);
     record('tiny', 'Direct', 1000, 1, '2026-01-01T10:00:00.000Z');
     record('big', 'Gofile', 900 * MB, 90_000, '2026-01-02T10:00:00.000Z');

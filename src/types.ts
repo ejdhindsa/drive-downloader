@@ -104,10 +104,40 @@ export interface Job {
   hasArchivePassword?: boolean;
   sizeBytes?: number;
   downloadMs?: number;
+  uploadMs?: number;
   checksum?: Checksum;
   createdAt: string;
   startedAt?: string;
   finishedAt?: string;
+}
+
+export interface HistoryEntry {
+  id: string;
+  url: string;
+  filename: string;
+  destination: string;
+  hoster: string;
+  bytes: number;
+  finishedAt: string;
+  /** False when the link needed a login that was never saved, or came from the user's device. */
+  canRepeat: boolean;
+}
+
+export interface YearReview {
+  year: number;
+  years: number[];
+  transfers: number;
+  bytes: number;
+  activeDays: number;
+  longestStreakDays: number;
+  nightTransfers: number;
+  busiestMonth: { month: number; transfers: number; bytes: number } | null;
+  favouriteWeekday: { weekday: number; transfers: number } | null;
+  topHoster: { name: string; transfers: number } | null;
+  topFolder: { path: string; transfers: number } | null;
+  largest: { filename: string; bytes: number } | null;
+  fastest: { filename: string; bytesPerSec: number } | null;
+  months: number[];
 }
 
 export interface DuplicateMatch {
