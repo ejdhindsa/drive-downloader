@@ -125,8 +125,9 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
 
   app.post<{ Body: InspectRequest }>('/api/inspect', async (request, reply) => {
     const controller = new AbortController();
+    // The request's own `close` fires as soon as its body is read; the response's fires on disconnect.
     const onClose = () => controller.abort();
-    request.raw.once('close', onClose);
+    reply.raw.once('close', onClose);
     try {
       const urls = Array.isArray(request.body?.urls) ? request.body.urls : [];
       const headers = sanitizeHeaders(request.body?.headers);
@@ -158,7 +159,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
     } catch (err) {
       return reply.code(400).send({ error: (err as Error).message });
     } finally {
-      request.raw.off('close', onClose);
+      reply.raw.off('close', onClose);
     }
   });
 
