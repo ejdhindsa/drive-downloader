@@ -379,6 +379,20 @@ describe('transfers finished before the upgrade', () => {
   });
 });
 
+describe('a history write that fails', () => {
+  it('still completes the job and frees its slot', async () => {
+    harness = await createQueueHarness();
+    const internals = harness.queue as unknown as { history: { record: () => void } };
+    internals.history.record = () => {
+      throw new Error('disk full');
+    };
+    const [first] = await harness.enqueue({ urls: [URL_A] });
+    await harness.waitForStatus(first.id, 'completed');
+    const [second] = await harness.enqueue({ urls: ['https://93.184.216.34/b.bin'] });
+    await harness.waitForStatus(second.id, 'completed');
+  });
+});
+
 describe('the step a job stopped at', () => {
   it('records a download failure and an upload failure separately', async () => {
     harness = await createQueueHarness();
