@@ -222,6 +222,19 @@ const JOB_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const LOST_CREDENTIALS_MESSAGE =
   'This job used a login header or archive password, which are never saved to disk. Queue the link again.';
 
+const MAX_SCHEDULE_DAYS = 30;
+
+function sanitizeStartAt(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const time = Date.parse(raw);
+  if (!Number.isFinite(time)) throw new Error('Start time is not a valid date');
+  if (time <= Date.now()) return undefined;
+  if (time > Date.now() + MAX_SCHEDULE_DAYS * 86_400_000) {
+    throw new Error(`Start time must be within ${MAX_SCHEDULE_DAYS} days`);
+  }
+  return new Date(time).toISOString();
+}
+
 export class JobQueueManager extends EventEmitter {
   private readonly config: AppConfig;
   private readonly store: JobStore;
@@ -388,6 +401,7 @@ export class JobQueueManager extends EventEmitter {
       }
     }
 
+    const startAt = sanitizeStartAt(req.startAt);
     const sources = new Map<string, JobSource>();
     for (const [rawKey, source] of Object.entries(req.sources ?? {})) {
       if (typeof source?.url !== 'string' || !urls.includes(rawKey)) continue;
@@ -466,7 +480,8 @@ export class JobQueueManager extends EventEmitter {
         hasArchivePassword: archivePassword && autoExtract ? true : undefined,
         headers: redactedHeaders,
         status: 'queued',
-        phaseLabel: 'Queued',
+        phaseLabel: startAt ? 'Scheduled' : 'Queued',
+        notBefore: startAt,
         progress: defaultProgress(),
         logs: [`[${now}] Queued (${modeDesc}) -> ${destinationRemote}`],
         createdAt: now,
