@@ -52,6 +52,7 @@ import {
 import { assertPlayableVideos, assertRealFile, findRiskyFiles } from './file-checks';
 import { TransferHistory } from './history';
 import { describeJobError } from './job-errors';
+import { LinkChecker } from './link-checker';
 import { type MediaLookup, organizeMediaFiles } from './media-naming';
 import { refreshMediaTargets } from './media-refresh';
 import { NotificationBatcher, dispatchNotifications, sendAlert } from './notifications';
@@ -239,6 +240,16 @@ function mergeExecutionHeaders(
   return merged;
 }
 
+/** Undefined as soon as one size is unknown, because a partial total would mislead. */
+function totalSizeOf(items: Array<ResolvedTarget | undefined>): number | undefined {
+  let total = 0;
+  for (const item of items) {
+    if (!item?.sizeBytes) return undefined;
+    total += item.sizeBytes;
+  }
+  return total;
+}
+
 const MAX_EXPANDED_ITEMS = 200;
 
 const AUTO_RETRY_DELAYS_MS = [10_000, 30_000, 2 * 60_000, 5 * 60_000, 15 * 60_000];
@@ -329,6 +340,7 @@ export class JobQueueManager extends EventEmitter {
   private history: TransferHistory | null = null;
   private settings: SettingsStore | null = null;
   private traffic: TrafficMeter | null = null;
+  private readonly linkChecker: LinkChecker;
   private hold: QueueHold | null = null;
   private readonly resolverRegistry: ResolverRegistry;
   private jobs: Job[] = [];
@@ -361,6 +373,12 @@ export class JobQueueManager extends EventEmitter {
     this.store = store;
     this.resolverRegistry = resolverRegistry ?? createResolverRegistry();
     this.notifications = new NotificationBatcher((events) => dispatchNotifications(config, events));
+    this.linkChecker = new LinkChecker({
+      registry: this.resolverRegistry,
+      proxyUrl: config.downloadProxy,
+      nextJob: () => [...this.jobs].reverse().find((job) => LinkChecker.shouldCheck(job)),
+      onChecked: (job) => this.emitJob(job, true),
+    });
   }
 
   getResolverRegistry(): ResolverRegistry {
@@ -677,6 +695,7 @@ export class JobQueueManager extends EventEmitter {
     await this.store.save(this.jobs);
     this.emit('jobs-changed', this.listJobs());
     this.pumpQueue();
+    this.linkChecker.wake();
 
     return created.map(redactJobForOutput);
   }
@@ -976,6 +995,7 @@ export class JobQueueManager extends EventEmitter {
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
     clearTimeout(this.wakeTimer);
+    this.linkChecker.stop();
     for (const controller of this.activeControllers.values()) {
       controller.abort();
     }
@@ -1105,6 +1125,7 @@ export class JobQueueManager extends EventEmitter {
       next.status = next.mode === 'direct' ? 'uploading' : 'downloading';
       next.phaseLabel = 'Starting';
       next.stoppedAt = undefined;
+      if (next.linkCheck) next.linkCheck.problem = undefined;
       this.emitJob(next, true);
       const runPromise = this.runJob(next, controller).finally(() => {
         this.activeRuns.delete(runPromise);
@@ -1353,6 +1374,7 @@ export class JobQueueManager extends EventEmitter {
         startedAt: undefined,
         stagingRun: undefined,
         checksum: undefined,
+        linkCheck: { sizeBytes: totalSizeOf(group.urls.map((url) => byUrl.get(url))) },
       };
     });
 
@@ -1364,6 +1386,7 @@ export class JobQueueManager extends EventEmitter {
       job.checksum = undefined;
     }
     Object.assign(job, fieldsFor(first));
+    job.linkCheck = { sizeBytes: totalSizeOf(first.urls.map((url) => byUrl.get(url))) };
     this.appendLog(job, `Folder expanded into ${groups.length} transfer(s)`);
     this.jobs.splice(this.jobs.indexOf(job), 0, ...siblings.reverse());
     this.emit('jobs-changed', this.listJobs());

@@ -64,3 +64,33 @@ it('stops a download, survives a restart, and continues in the same folder', asy
   await harness.waitForStatus(id, 'completed');
   expect(await harness.log('aria2c')).toContain(`--dir=${harness.config.stagingDir}/${id}/${stagingRun}`);
 });
+
+it('checks waiting links early, and reports only lasting problems', async () => {
+  harness.queue.holdQueue('finish');
+  const respond = async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('/gone')) return new Response(null, { status: 404 });
+    if (url.includes('/busy')) return new Response(null, { status: 503 });
+    return new Response(null, { headers: { 'content-length': '5000' } });
+  };
+  const resolveUrl = harness.registry.resolveUrl.bind(harness.registry);
+  harness.registry.resolveUrl = (url, ctx) =>
+    Object.getPrototypeOf(harness.registry).resolveUrl.call(harness.registry, url, {
+      ...ctx,
+      fetchFn: respond as typeof fetch,
+    });
+  const [fine, gone, busy] = await harness.enqueue({
+    urls: ['fine.bin', 'gone.bin', 'busy.bin'].map((name) => `https://93.184.216.34/${name}`),
+  });
+  const checkOf = (id: string) => harness.queue.getJob(id)?.linkCheck;
+  await waitFor(() => checkOf(busy.id)?.files !== undefined || checkOf(busy.id)?.problem !== undefined);
+
+  expect(checkOf(fine.id)).toEqual({ sizeBytes: 5000, files: 1 });
+  expect(checkOf(gone.id)?.problem?.code).toBe('gone');
+  expect(checkOf(busy.id)?.problem).toBeUndefined();
+
+  harness.registry.resolveUrl = resolveUrl;
+  harness.queue.releaseHold();
+  await harness.waitForStatus(gone.id, 'completed');
+  expect(checkOf(gone.id)?.problem).toBeUndefined();
+});
