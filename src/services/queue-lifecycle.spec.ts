@@ -212,7 +212,7 @@ describe('scheduled start', () => {
     harness = await createQueueHarness();
     const [later] = await harness.enqueue({
       urls: [URL_A],
-      startAt: new Date(Date.now() + 300).toISOString(),
+      startAt: new Date(Date.now() + 3_600_000).toISOString(),
     });
     const [now] = await harness.enqueue({ urls: ['https://93.184.216.34/now.bin'] });
 
@@ -221,7 +221,17 @@ describe('scheduled start', () => {
       status: 'queued',
       phaseLabel: 'Scheduled',
     });
-    await harness.waitForStatus(later.id, 'completed');
+  });
+
+  it('starts by itself when the time comes', async () => {
+    harness = await createQueueHarness();
+    const startAt = Date.now() + 200;
+    const [job] = await harness.enqueue({
+      urls: [URL_A],
+      startAt: new Date(startAt).toISOString(),
+    });
+    const done = await harness.waitForStatus(job.id, 'completed');
+    expect(Date.parse(done.startedAt!)).toBeGreaterThanOrEqual(startAt);
   });
 
   it('starts at once for a past time and rejects bad ones', async () => {

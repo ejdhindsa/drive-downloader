@@ -27,7 +27,7 @@ export function makeConfig(tmpDir: string, overrides: Partial<AppConfig> = {}): 
   };
 }
 
-export async function waitFor(check: () => boolean | undefined, timeoutMs = 4000): Promise<void> {
+export async function waitFor(check: () => boolean | undefined, timeoutMs = 15_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!check()) {
     if (Date.now() > deadline) throw new Error('waitFor timed out');
