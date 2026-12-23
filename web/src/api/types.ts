@@ -86,9 +86,102 @@ export interface Job {
   error?: string;
   errorInfo?: JobErrorInfo;
   stoppedAt?: JobStatus;
+  sizeBytes?: number;
+  origin?: 'upload';
+  downloadComplete?: boolean;
+  keptUntil?: string;
+  linkCheck?: LinkCheck;
   createdAt: string;
   startedAt?: string;
   finishedAt?: string;
+}
+
+/** What was learned about a waiting link before its turn came. */
+export interface LinkCheck {
+  sizeBytes?: number;
+  /** More than one when the link is a folder. */
+  files?: number;
+  problem?: JobErrorInfo;
+}
+
+/** What to change before trying a failed job again. */
+export interface RetryFix {
+  archivePassword?: string;
+  conflictPolicy?: ConflictPolicy;
+  /** Upload the archive as it is. */
+  keepArchive?: boolean;
+  acceptWarnings?: boolean;
+  removePrograms?: boolean;
+  /** Fetch the files again instead of using the ones kept on the server. */
+  downloadAgain?: boolean;
+}
+
+/** `finish` lets running transfers end; `pause` also stops downloads, which continue later. */
+export type QueueHold = 'finish' | 'pause';
+
+export interface QueueState {
+  hold: QueueHold | null;
+  /** Typical speeds of recent transfers, or null before there are any. */
+  downloadBytesPerSec: number | null;
+  uploadBytesPerSec: number | null;
+}
+
+export interface TrafficLimit {
+  /** 0 means no limit. */
+  limitGb: number;
+  counts: 'both' | 'down' | 'up';
+}
+
+export interface TrafficStatus extends TrafficLimit {
+  /** `YYYY-MM` in the server's time zone. */
+  month: string;
+  downBytes: number;
+  upBytes: number;
+  countedBytes: number;
+  percent: number | null;
+}
+
+export interface HistoryEntry {
+  id: string;
+  url: string;
+  filename: string;
+  destination: string;
+  hoster: string;
+  bytes: number;
+  finishedAt: string;
+  /** False when the link needed a login that was never saved, or came from the user's device. */
+  canRepeat: boolean;
+}
+
+export interface YearReview {
+  year: number;
+  years: number[];
+  transfers: number;
+  bytes: number;
+  activeDays: number;
+  longestStreakDays: number;
+  nightTransfers: number;
+  busiestMonth: { month: number; transfers: number; bytes: number } | null;
+  favouriteWeekday: { weekday: number; transfers: number } | null;
+  topHoster: { name: string; transfers: number } | null;
+  topFolder: { path: string; transfers: number } | null;
+  largest: { filename: string; bytes: number } | null;
+  fastest: { filename: string; bytesPerSec: number } | null;
+  months: number[];
+}
+
+export type HealthState = 'ok' | 'warning' | 'failed' | 'off';
+
+export interface HealthCheck {
+  id: string;
+  name: string;
+  state: HealthState;
+  detail: string;
+}
+
+export interface HealthReport {
+  checkedAt: string;
+  checks: HealthCheck[];
 }
 
 export interface LifetimeStats {
@@ -147,6 +240,12 @@ export interface AppConfigResponse {
   minFreeDiskBytes: number;
   maxExtractBytes: number;
   disk: DiskStatus;
+}
+
+export interface UploadStatus {
+  id: string;
+  sizeBytes: number;
+  receivedBytes: number;
 }
 
 export interface MediaPreviewItem {
