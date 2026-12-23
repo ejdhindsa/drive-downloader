@@ -116,9 +116,18 @@ export interface Job {
   acceptWarnings?: boolean;
   /** Programs found in the download are deleted instead of stopping the job. */
   removePrograms?: boolean;
+  linkCheck?: LinkCheck;
   createdAt: string;
   startedAt?: string;
   finishedAt?: string;
+}
+
+/** What was learned about a waiting link before its turn came. */
+export interface LinkCheck {
+  sizeBytes?: number;
+  /** More than one when the link is a folder. */
+  files?: number;
+  problem?: JobErrorInfo;
 }
 
 /** What to change before trying a failed job again. */
