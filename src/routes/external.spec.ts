@@ -110,3 +110,19 @@ describe('queueing from outside', () => {
     expect((await call('POST', '/api/ext/jobs/none/cancel')).statusCode).toBe(404);
   });
 });
+
+describe('the iPhone share sheet', () => {
+  it('finds the links in shared text and answers with a sentence', async () => {
+    const res = await call('POST', '/api/ext/share', {
+      text: `Look at this! ${URL_A}, or https://93.184.216.34/b.bin.`,
+      path: 'Movies/4K',
+    });
+    expect([res.statusCode, res.body]).toEqual([201, 'Sent 2 links to Movies/4K.']);
+
+    const again = await call('POST', '/api/ext/share', { text: URL_A, path: 'Movies' });
+    expect(again.statusCode).toBe(409);
+    expect(again.body).toMatch(/^Not sent: "a.bin" is already/);
+    expect((await call('POST', '/api/ext/share', { text: 'hello' })).body).toMatch(/no link/);
+    expect((await call('POST', '/api/ext/share', { text: URL_A }, 'x')).statusCode).toBe(401);
+  });
+});
