@@ -54,6 +54,7 @@ import {
   assertNoSkippedFiles,
   listRemainingFiles,
   listRemoteFileNames,
+  resolveLocalCollisions,
   runRcloneCopyUrl,
   runRcloneMove,
 } from './rclone';
@@ -228,6 +229,14 @@ const JOB_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 const LOST_CREDENTIALS_MESSAGE =
   'This job used a login header or archive password, which are never saved to disk. Queue the link again.';
+
+/** The single file or folder a user would want to open, or '' when there are several. */
+function describeUpload(files: string[], job: Job): string {
+  if (files.length === 1) return files[0];
+  const topLevel = new Set(files.map((file) => file.split(path.sep)[0]));
+  if (topLevel.size === 1) return [...topLevel][0];
+  return files.includes(job.resolvedFilename ?? '') ? job.resolvedFilename! : '';
+}
 
 const TRASH_TTL_MS = 60_000;
 const MAX_SCHEDULE_DAYS = 30;
@@ -742,6 +751,7 @@ export class JobQueueManager extends EventEmitter {
     job.phaseLabel = 'Queued';
     job.error = undefined;
     job.errorInfo = undefined;
+    job.uploadedPath = undefined;
     job.autoRetries = undefined;
     job.startedAt = undefined;
     job.finishedAt = undefined;
@@ -1244,6 +1254,7 @@ export class JobQueueManager extends EventEmitter {
     );
     job.downloadMs = Date.now() - startedAt;
     job.sizeBytes = job.progress.bytesTotal;
+    job.uploadedPath = job.resolvedFilename;
   }
 
   /** With the skip policy, find out before the download instead of after it. */
@@ -1511,6 +1522,12 @@ export class JobQueueManager extends EventEmitter {
     signal: AbortSignal,
   ): Promise<void> {
     job.phaseLabel = 'Uploading to Google Drive';
+    if (job.conflictPolicy === 'rename') {
+      await resolveLocalCollisions(this.config, uploadSourceDir, job.destinationRemote, (line) =>
+        this.appendLog(job, line),
+      );
+    }
+    job.uploadedPath ??= describeUpload(await listRemainingFiles(uploadSourceDir), job);
     this.appendLog(job, `Running rclone move -> ${job.destinationRemote}`);
     this.emitJob(job, true);
 

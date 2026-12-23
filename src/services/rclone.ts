@@ -377,10 +377,6 @@ export async function runRcloneMove(
   callbacks: RcloneTransferCallbacks,
 ): Promise<void> {
   const policy = opts.conflictPolicy ?? 'skip';
-  if (policy === 'rename') {
-    await resolveLocalCollisions(config, opts.localDir, opts.destRemoteDir, callbacks.onLog);
-  }
-
   const args = ['--config', config.rcloneConfig, 'move', opts.localDir, opts.destRemoteDir];
   if (policy !== 'overwrite') {
     args.push('--ignore-existing');
@@ -402,4 +398,26 @@ export async function runRcloneMove(
 
   await spawnRcloneWithStats(args, callbacks);
   clearFolderCache();
+}
+
+const DRIVE_ID_PATTERN = /^[A-Za-z0-9_-]{10,}$/;
+
+/**
+ * Finds the item's own Drive page. Unlike `rclone link`, this never changes who can see the file.
+ */
+export async function findDriveUrl(config: AppConfig, remotePath: string): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      'rclone',
+      ['--config', config.rcloneConfig, 'lsjson', '--stat', remotePath],
+      { timeout: 20_000, maxBuffer: 512 * 1024 },
+    );
+    const item = JSON.parse(stdout) as { ID?: string; IsDir?: boolean } | null;
+    if (!item?.ID || !DRIVE_ID_PATTERN.test(item.ID)) return null;
+    return item.IsDir
+      ? `https://drive.google.com/drive/folders/${item.ID}`
+      : `https://drive.google.com/file/d/${item.ID}/view`;
+  } catch {
+    return null;
+  }
 }

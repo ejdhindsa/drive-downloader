@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { findDriveUrl } from './rclone';
 import { type QueueHarness, createQueueHarness, waitFor } from '../testing/harness';
 
 const URL_A = 'https://93.184.216.34/a.bin';
@@ -325,6 +326,36 @@ describe('undoing a removal', () => {
     expect(await harness.queue.restoreJobs(await harness.queue.clearFinished())).toBe(3);
     expect(listed()).toEqual(ids);
     expect(await harness.queue.restoreJobs(ids)).toBe(0);
+  });
+});
+
+describe('opening the upload in Drive', () => {
+  const uploadedPath = async (body: Parameters<QueueHarness['enqueue']>[0]) => {
+    const [job] = await harness.enqueue(body);
+    return (await harness.waitForStatus(job.id, 'completed')).uploadedPath;
+  };
+
+  it('remembers the file, including its new name after a collision', async () => {
+    harness = await createQueueHarness();
+    expect(await uploadedPath({ urls: [URL_A] })).toBe('a.bin');
+    await fs.writeFile(path.join(harness.stubDir, 'remote-files'), 'a.bin\n');
+    expect(
+      await uploadedPath({ urls: [URL_A], conflictPolicy: 'rename', allowDuplicates: true }),
+    ).toBe('a (1).bin');
+  });
+
+  it('links to the item by its Drive id and rejects anything else', async () => {
+    harness = await createQueueHarness();
+    const stub = path.join(harness.stubDir, 'lsjson');
+    const link = () => findDriveUrl(harness.config, 'gdrive:Media/Movies/a.bin');
+
+    expect(await link()).toBeNull();
+    await fs.writeFile(stub, '{"ID":"1AbCdEfGhIjKl","IsDir":false}');
+    expect(await link()).toBe('https://drive.google.com/file/d/1AbCdEfGhIjKl/view');
+    await fs.writeFile(stub, '{"ID":"1AbCdEfGhIjKl","IsDir":true}');
+    expect(await link()).toBe('https://drive.google.com/drive/folders/1AbCdEfGhIjKl');
+    await fs.writeFile(stub, '{"ID":"../../evil?x"}');
+    expect(await link()).toBeNull();
   });
 });
 
