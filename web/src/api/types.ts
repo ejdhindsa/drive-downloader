@@ -135,6 +135,8 @@ export interface AppConfigResponse {
 
 export interface YtDlpStatus {
   available: boolean;
+  version?: string;
+  source?: 'updated' | 'image';
   cookies: boolean;
 }
 

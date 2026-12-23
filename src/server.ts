@@ -16,7 +16,7 @@ import { DuplicateTransferError, JobQueueManager } from './services/queue';
 import { createDriveDirectory, listDriveDirectories } from './services/rclone';
 import { JobStore, verifyWritableDirectory } from './services/store';
 import { SystemStatsCollector } from './services/system-stats';
-import { isYtDlpAvailable } from './services/ytdlp';
+import { configureYtDlpBinary, getYtDlpBinary, updateYtDlp } from './services/ytdlp-binary';
 import {
   configureYtDlpCookies,
   deleteYtDlpCookies,
@@ -64,7 +64,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
 
   const statsCollector = new SystemStatsCollector(config);
   configureYtDlpCookies(config.dataDir, config.ytDlpCookiesFile);
-  const ytDlpAvailable = await isYtDlpAvailable();
+  configureYtDlpBinary(config.dataDir);
 
   app.get('/api/health', async () => ({ ok: true }));
 
@@ -85,7 +85,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
       notifyInactiveSeconds:
         config.notifyInactiveSeconds ?? DEFAULT_NOTIFY_INACTIVE_SECONDS,
       proxyConfigured: Boolean(config.downloadProxy),
-      ytDlpAvailable,
+      ytDlpAvailable: (await getYtDlpBinary()) !== null,
       maxConcurrentJobs: config.maxConcurrentJobs,
       minFreeDiskBytes: config.minFreeDiskBytes,
       maxExtractBytes: config.maxExtractBytes,
@@ -170,10 +170,26 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
     }
   });
 
-  app.get('/api/ytdlp', async () => ({
-    available: ytDlpAvailable,
-    cookies: await hasYtDlpCookies(),
-  }));
+  const ytDlpStatus = async () => {
+    const binary = await getYtDlpBinary();
+    return {
+      available: binary !== null,
+      version: binary?.version,
+      source: binary?.source,
+      cookies: await hasYtDlpCookies(),
+    };
+  };
+
+  app.get('/api/ytdlp', ytDlpStatus);
+
+  app.post('/api/ytdlp/update', async (_request, reply) => {
+    try {
+      await updateYtDlp({ proxyUrl: config.downloadProxy });
+      return await ytDlpStatus();
+    } catch (err) {
+      return reply.code(502).send({ error: (err as Error).message });
+    }
+  });
 
   app.put<{ Body: { cookies?: string } }>('/api/ytdlp/cookies', async (request, reply) => {
     try {

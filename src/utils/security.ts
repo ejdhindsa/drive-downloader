@@ -459,6 +459,10 @@ export async function readBoundedText(
   response: Response,
   maxBytes = 5 * MIB,
 ): Promise<string> {
+  return (await readBoundedBytes(response, maxBytes)).toString('utf8');
+}
+
+export async function readBoundedBytes(response: Response, maxBytes: number): Promise<Buffer> {
   const contentLength = Number.parseInt(response.headers.get('content-length') ?? '', 10);
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     await response.body?.cancel().catch(() => {});
@@ -466,7 +470,7 @@ export async function readBoundedText(
   }
 
   if (!response.body) {
-    return '';
+    return Buffer.alloc(0);
   }
 
   const reader = response.body.getReader();
@@ -488,5 +492,5 @@ export async function readBoundedText(
     reader.releaseLock();
   }
 
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
 }
