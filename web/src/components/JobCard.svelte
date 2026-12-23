@@ -2,7 +2,7 @@
   import { cancelJob, deleteJob, pauseJob, prioritizeJob, resumeJob, retryJob } from '../api/client';
   import type { Job } from '../api/types';
   import { toasts } from '../stores/toasts.svelte';
-  import { formatBytes, formatDuration, formatEta, formatSpeed } from '../utils/format';
+  import { formatBytes, formatDuration, formatEta, formatSpeed, formatStartTime } from '../utils/format';
 
   interface Props {
     job: Job;
@@ -229,6 +229,9 @@
         {/if}
       {:else}
         {job.phaseLabel}
+        {#if job.status === 'queued' && job.notBefore}
+          • {formatStartTime(job.notBefore)}
+        {/if}
       {/if}
     </span>
     <span class="stats-time mono">{createdLabel}</span>
@@ -258,7 +261,7 @@
           disabled={busyAction !== null}
           onclick={() => void runAction('prioritize')}
         >
-          {busyAction === 'prioritize' ? 'Moving...' : '↑ Top'}
+          {busyAction === 'prioritize' ? 'Moving...' : job.notBefore ? 'Start now' : '↑ Top'}
         </button>
       {/if}
       {#if canPause}

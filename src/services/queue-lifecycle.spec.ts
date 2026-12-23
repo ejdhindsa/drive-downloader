@@ -158,6 +158,54 @@ describe('separate download and upload limits', () => {
   });
 });
 
+describe('automatic retries', () => {
+  const attempts = async () => (await harness.log('aria2c')).trim().split('\n').length;
+
+  it('retries a temporary failure up to the limit, then fails', async () => {
+    harness = await createQueueHarness({
+      config: { autoRetryLimit: 5, autoRetryDelaysMs: [1] },
+    });
+    await fs.writeFile(path.join(harness.stubDir, 'aria2c.fail'), '[ERROR] status=503\n');
+    const [job] = await harness.enqueue({ urls: [URL_A] });
+
+    const failed = await harness.waitForStatus(job.id, 'failed');
+    expect(await attempts()).toBe(6);
+    expect(failed.autoRetries).toBe(5);
+
+    await fs.rm(path.join(harness.stubDir, 'aria2c.fail'));
+    await harness.queue.retryJob(job.id);
+    expect((await harness.waitForStatus(job.id, 'completed')).autoRetries).toBeUndefined();
+  });
+
+  it('does not retry a dead link', async () => {
+    harness = await createQueueHarness({
+      config: { autoRetryLimit: 5, autoRetryDelaysMs: [1] },
+    });
+    await fs.writeFile(path.join(harness.stubDir, 'aria2c.fail'), '[ERROR] status=404\n');
+    const [job] = await harness.enqueue({ urls: [URL_A] });
+    await harness.waitForStatus(job.id, 'failed');
+    expect(await attempts()).toBe(1);
+  });
+
+  it('waits between attempts, and "Top" starts the retry at once', async () => {
+    harness = await createQueueHarness({
+      config: { autoRetryLimit: 5, autoRetryDelaysMs: [60_000] },
+    });
+    await fs.writeFile(path.join(harness.stubDir, 'aria2c.fail'), '[ERROR] status=503\n');
+    const [job] = await harness.enqueue({ urls: [URL_A] });
+    await waitFor(() => harness.queue.getJob(job.id)?.autoRetries === 1);
+    await fs.rm(path.join(harness.stubDir, 'aria2c.fail'));
+
+    const waiting = harness.queue.getJob(job.id)!;
+    expect(waiting.status).toBe('queued');
+    expect(waiting.phaseLabel).toContain('Retry 1 of 5');
+    expect(Date.parse(waiting.notBefore!)).toBeGreaterThan(Date.now() + 50_000);
+
+    await harness.queue.prioritizeJob(job.id);
+    await harness.waitForStatus(job.id, 'completed');
+  });
+});
+
 describe('the step a job stopped at', () => {
   it('records a download failure and an upload failure separately', async () => {
     harness = await createQueueHarness();

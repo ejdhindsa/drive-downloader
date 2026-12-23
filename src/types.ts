@@ -58,6 +58,9 @@ export interface Job {
   autoExtract: boolean;
   autoRefreshJellyfin: boolean;
   priority?: number;
+  /** ISO time before which a queued job must not start: a scheduled start or a retry delay. */
+  notBefore?: string;
+  autoRetries?: number;
   headers: CustomHeader[];
   status: JobStatus;
   phaseLabel: string;
