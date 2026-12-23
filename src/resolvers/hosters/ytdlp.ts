@@ -1,6 +1,7 @@
 import {
   detectPlatformLabel,
   detectYtDlpBinary,
+  inspectPageWithYtDlp,
   inspectWithYtDlp,
   isAudioPlatformUrl,
   isYtDlpPlatformUrl,
@@ -58,3 +59,16 @@ export function createYtDlpResolver(deps: YtDlpResolverDeps = {}): UrlResolver {
 }
 
 export const ytDlpResolver = createYtDlpResolver();
+
+/** Videos on a page no resolver knows. Returns nothing when yt-dlp is not installed. */
+export async function ytDlpPageResolver(page: URL, ctx: ResolverContext): Promise<ResolverOutput> {
+  const binaryPath = await detectYtDlpBinary();
+  if (!binaryPath) return { items: [] };
+  return inspectPageWithYtDlp(page, {
+    signal: ctx.signal,
+    proxyUrl: ctx.proxyUrl,
+    headers: ctx.headers,
+    lookupFn: ctx.lookupFn,
+    binaryPath,
+  });
+}

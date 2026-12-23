@@ -10,6 +10,7 @@ import type {
   YtDlpOptions,
 } from '../types';
 import { attachAbortKill } from '../utils/process';
+import { type DnsLookupFn, validatePublicUrl } from '../utils/security';
 import { getYtDlpBinary } from './ytdlp-binary';
 import { withYtDlpCookies } from './ytdlp-cookies';
 
@@ -26,6 +27,8 @@ export const VALID_YTDLP_FORMATS: readonly YtDlpFormat[] = [
 ];
 
 const MAX_PLAYLIST_ITEMS = 100;
+const GENERIC_EXTRACTORS = new Set(['Generic', 'HTML5MediaEmbed']);
+const PAGE_INSPECT_TIMEOUT_MS = 90_000;
 const MAX_INSPECT_STDOUT_BYTES = 10 * MIB;
 
 const SOUNDCLOUD_RESERVED = new Set([
@@ -354,6 +357,8 @@ interface YtDlpJsonEntry {
   duration?: number;
   ie_key?: string;
   extractor?: string;
+  extractor_key?: string;
+  formats?: Array<{ url?: string }>;
   availability?: string;
   entries?: Array<YtDlpJsonEntry | null>;
 }
@@ -381,6 +386,13 @@ function resolveEntryUrl(entry: YtDlpJsonEntry, sourceUrl: URL): string | null {
     return `https://www.youtube.com/watch?v=${encodeURIComponent(entry.id)}`;
   }
   return null;
+}
+
+function labelFor(entry: YtDlpJsonEntry, url: URL): string {
+  const platform = detectPlatformLabel(url);
+  if (platform !== 'yt-dlp') return platform;
+  const extractor = entry.extractor_key ?? entry.ie_key;
+  return extractor && !GENERIC_EXTRACTORS.has(extractor) ? extractor : stripWww(url.hostname);
 }
 
 function entryToResolvedTarget(
@@ -419,7 +431,7 @@ function entryToResolvedTarget(
     filename,
     sizeBytes: sizeRaw ? Math.round(sizeRaw) : undefined,
     sourceUrl: sourceUrl.toString(),
-    hoster: detectPlatformLabel(targetUrlObj),
+    hoster: labelFor(entry, targetUrlObj),
     category: audio ? 'audio' : 'video',
     engine: 'yt-dlp',
     note: durationStr ? `Duration ${durationStr} · yt-dlp` : 'yt-dlp media stream',
@@ -529,23 +541,21 @@ function captureYtDlpJson(binary: string, args: string[], signal: AbortSignal): 
   });
 }
 
-export async function inspectWithYtDlp(
-  url: URL,
-  opts: {
-    signal: AbortSignal;
-    proxyUrl?: string;
-    headers?: CustomHeader[];
-    binaryPath?: string;
-  },
-): Promise<{ items: ResolvedTarget[]; warnings: string[] }> {
+interface InspectOptions {
+  signal: AbortSignal;
+  proxyUrl?: string;
+  headers?: CustomHeader[];
+  binaryPath?: string;
+}
+
+async function readMetadata(url: URL, opts: InspectOptions): Promise<string> {
   const binary = opts.binaryPath ?? (await detectYtDlpBinary());
   if (!binary) {
     throw new Error(
       'yt-dlp is not installed on this server (install yt-dlp and ffmpeg to download from video/audio platforms)',
     );
   }
-
-  const stdout = await withYtDlpCookies((cookiesPath) => {
+  return withYtDlpCookies((cookiesPath) => {
     const args = buildYtDlpInspectArgs(url.toString(), {
       proxyUrl: opts.proxyUrl,
       headers: opts.headers,
@@ -553,8 +563,37 @@ export async function inspectWithYtDlp(
     });
     return captureYtDlpJson(binary, args, opts.signal);
   });
+}
 
-  return parseYtDlpInspectJson(stdout, url);
+export async function inspectWithYtDlp(
+  url: URL,
+  opts: InspectOptions,
+): Promise<{ items: ResolvedTarget[]; warnings: string[] }> {
+  return parseYtDlpInspectJson(await readMetadata(url, opts), url);
+}
+
+/** For pages outside the known platforms, where the page itself decides what gets fetched. */
+export async function inspectPageWithYtDlp(
+  url: URL,
+  opts: InspectOptions & { lookupFn?: DnsLookupFn },
+): Promise<{ items: ResolvedTarget[]; warnings: string[] }> {
+  const json = await readMetadata(url, {
+    ...opts,
+    signal: AbortSignal.any([opts.signal, AbortSignal.timeout(PAGE_INSPECT_TIMEOUT_MS)]),
+  });
+  await assertPublicMedia(json, opts.lookupFn);
+  return parseYtDlpInspectJson(json, url);
+}
+
+async function assertPublicMedia(json: string, lookupFn?: DnsLookupFn): Promise<void> {
+  const data = JSON.parse(json) as YtDlpJsonEntry;
+  const urlByHost = new Map<string, string>();
+  for (const entry of [data, ...(data.entries ?? [])]) {
+    for (const raw of [entry?.url, ...(entry?.formats ?? []).map((format) => format.url)]) {
+      if (raw && /^https?:/i.test(raw)) urlByHost.set(new URL(raw).host, raw);
+    }
+  }
+  await Promise.all([...urlByHost.values()].map((raw) => validatePublicUrl(raw, lookupFn)));
 }
 
 interface YtDlpCallbacks {

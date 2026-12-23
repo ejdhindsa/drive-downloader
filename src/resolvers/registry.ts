@@ -2,8 +2,9 @@ import type { ResolvedTarget } from '../types';
 import { sanitizeFilename, sanitizeHeaders, validatePublicUrl } from '../utils/security';
 import { directResolver } from './direct';
 import { BUILTIN_HOSTER_RESOLVERS } from './hosters';
+import { ytDlpPageResolver } from './hosters/ytdlp';
 import { categorizeFilename, scanWebpage } from './page-scanner';
-import type { ResolverContext, UrlResolver } from './types';
+import type { ResolverContext, ResolverOutput, UrlResolver } from './types';
 
 export interface ResolveUrlResult {
   resolverId: string;
@@ -17,12 +18,26 @@ export interface InspectBatchResult {
   warnings: string[];
 }
 
+export type PageVideoFinder = (page: URL, ctx: ResolverContext) => Promise<ResolverOutput>;
+
 const INSPECT_CONCURRENCY = 4;
+const PAGE_TYPES = new Set(['text/html', 'application/xhtml+xml']);
+
+function cleanFilename(raw: string | undefined): string | undefined {
+  try {
+    return sanitizeFilename(raw);
+  } catch {
+    return undefined;
+  }
+}
 
 export class ResolverRegistry {
   private readonly resolvers: UrlResolver[];
 
-  constructor(resolvers: UrlResolver[] = []) {
+  constructor(
+    resolvers: UrlResolver[] = [],
+    private readonly findPageVideos?: PageVideoFinder,
+  ) {
     this.resolvers = resolvers;
   }
 
@@ -60,14 +75,7 @@ export class ResolverRegistry {
       // Re-validate every resolved target URL to block SSRF from hoster redirects/APIs.
       const validatedTarget = await validatePublicUrl(item.downloadUrl, ctx.lookupFn);
       const safeHeaders = item.headers ? sanitizeHeaders(item.headers) : undefined;
-      let safeFilename: string | undefined;
-      if (item.filename) {
-        try {
-          safeFilename = sanitizeFilename(item.filename);
-        } catch {
-          safeFilename = undefined;
-        }
-      }
+      const safeFilename = cleanFilename(item.filename);
 
       safeItems.push({
         ...item,
@@ -82,81 +90,22 @@ export class ResolverRegistry {
       });
     }
 
-    if (
-      ctx.inspectOnly &&
-      resolver.id === 'direct' &&
-      safeItems.length === 1 &&
-      (safeItems[0].mimeType === 'text/html' || safeItems[0].mimeType === 'application/xhtml+xml')
-    ) {
-      ctx.onLog?.('Scanning HTML page for downloadable links...');
-      const scanned = await scanWebpage(parsed, ctx, this.resolvers);
-      const scannedWarnings = [...warnings, ...scanned.warnings];
-
-      if (scanned.items.length > 0) {
-        const hostCache = new Map<string, Promise<boolean>>();
-        const checkHost = (targetUrl: string): Promise<boolean> => {
-          let hostKey: string;
-          try {
-            hostKey = new URL(targetUrl).hostname.toLowerCase();
-          } catch {
-            return Promise.resolve(false);
-          }
-          let pending = hostCache.get(hostKey);
-          if (!pending) {
-            pending = validatePublicUrl(targetUrl, ctx.lookupFn)
-              .then(() => true)
-              .catch(() => false);
-            hostCache.set(hostKey, pending);
-          }
-          return pending;
-        };
-
-        const validatedItems: ResolvedTarget[] = [];
-        for (const item of scanned.items) {
-          const allowed = await checkHost(item.downloadUrl);
-          if (!allowed) {
-            scannedWarnings.push(`Blocked unsafe scanned link: ${item.downloadUrl}`);
-            continue;
-          }
-
-          let cleanName: string | undefined;
-          if (item.filename) {
-            try {
-              cleanName = sanitizeFilename(item.filename);
-            } catch {
-              cleanName = undefined;
-            }
-          }
-
-          validatedItems.push({
-            ...item,
-            filename: cleanName,
-            sourceUrl: item.sourceUrl ?? parsed.toString(),
-            category: item.category ?? categorizeFilename(cleanName || item.downloadUrl),
-          });
-        }
-
-        if (validatedItems.length > 0) {
-          return {
-            resolverId: 'page-scanner',
-            resolverLabel: 'Webpage Scan',
-            items: validatedItems,
-            warnings: scannedWarnings,
-          };
-        }
-
+    const isPage = resolver === directResolver && PAGE_TYPES.has(safeItems[0]?.mimeType ?? '');
+    if (isPage) {
+      const [videos, links] = await Promise.all([
+        this.findVideos(parsed, ctx),
+        ctx.inspectOnly ? this.scanPage(parsed, ctx) : { items: [], warnings: [] },
+      ]);
+      const items = [...videos, ...links.items];
+      if (items.length > 0) {
         return {
-          resolverId: resolver.id,
-          resolverLabel: resolver.label,
-          items: safeItems,
-          warnings: [
-            ...scannedWarnings,
-            'No safe downloadable file or hoster links found on HTML page',
-          ],
+          resolverId: videos.length > 0 ? 'page-video' : 'page-scanner',
+          resolverLabel: videos.length > 0 ? 'Page video' : 'Webpage Scan',
+          items,
+          warnings: [...warnings, ...links.warnings],
         };
       }
-
-      warnings.push(...scanned.warnings, 'No downloadable file or hoster links found on HTML page');
+      warnings.push(...links.warnings);
     }
 
     if (safeItems.length === 0) {
@@ -169,6 +118,63 @@ export class ResolverRegistry {
       items: safeItems,
       warnings,
     };
+  }
+
+  /** yt-dlp knows well over a thousand sites, so ask it before treating a page as a file. */
+  private async findVideos(page: URL, ctx: ResolverContext): Promise<ResolvedTarget[]> {
+    if (!this.findPageVideos) return [];
+    ctx.onLog?.('Looking for a video on this page...');
+    try {
+      const { items } = await this.findPageVideos(page, ctx);
+      return items;
+    } catch (err) {
+      const message = (err as Error).message;
+      if (ctx.inspectOnly || ctx.signal.aborted || /unsupported url/i.test(message)) return [];
+      throw err;
+    }
+  }
+
+  private async scanPage(
+    page: URL,
+    ctx: ResolverContext,
+  ): Promise<{ items: ResolvedTarget[]; warnings: string[] }> {
+    ctx.onLog?.('Scanning HTML page for downloadable links...');
+    const scanned = await scanWebpage(page, ctx, this.resolvers);
+    const warnings = [...scanned.warnings];
+    const hostCache = new Map<string, Promise<boolean>>();
+    const isAllowed = (targetUrl: string): Promise<boolean> => {
+      const host = new URL(targetUrl).hostname.toLowerCase();
+      const known = hostCache.get(host);
+      if (known) return known;
+      const check = validatePublicUrl(targetUrl, ctx.lookupFn)
+        .then(() => true)
+        .catch(() => false);
+      hostCache.set(host, check);
+      return check;
+    };
+
+    const items: ResolvedTarget[] = [];
+    for (const item of scanned.items) {
+      if (!(await isAllowed(item.downloadUrl))) {
+        warnings.push(`Blocked unsafe scanned link: ${item.downloadUrl}`);
+        continue;
+      }
+      const filename = cleanFilename(item.filename);
+      items.push({
+        ...item,
+        filename,
+        sourceUrl: item.sourceUrl ?? page.toString(),
+        category: item.category ?? categorizeFilename(filename || item.downloadUrl),
+      });
+    }
+    if (items.length === 0) {
+      warnings.push(
+        scanned.items.length > 0
+          ? 'No safe downloadable file or hoster links found on HTML page'
+          : 'No downloadable file or hoster links found on HTML page',
+      );
+    }
+    return { items, warnings };
   }
 
   async inspectUrls(rawUrls: string[], ctx: ResolverContext): Promise<InspectBatchResult> {
@@ -223,5 +229,5 @@ export function createResolverRegistry(
   const combined = includeBuiltins
     ? [...customResolvers, ...BUILTIN_HOSTER_RESOLVERS]
     : [...customResolvers];
-  return new ResolverRegistry(combined);
+  return new ResolverRegistry(combined, includeBuiltins ? ytDlpPageResolver : undefined);
 }
