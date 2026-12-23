@@ -2,6 +2,7 @@ import type {
   AppConfigResponse,
   CreateFolderResponse,
   CreateJobsPayload,
+  DestinationPreset,
   DuplicateMatch,
   FoldersResponse,
   InspectPayload,
@@ -198,4 +199,23 @@ export async function previewMediaNames(names: string[]): Promise<MediaPreviewIt
     body: JSON.stringify({ names }),
   });
   return data.items;
+}
+
+export async function fetchPresets(): Promise<DestinationPreset[]> {
+  return (await requestJson<{ presets: DestinationPreset[] }>('/api/presets')).presets;
+}
+
+export async function savePreset(
+  preset: Omit<DestinationPreset, 'id'>,
+): Promise<DestinationPreset> {
+  const data = await requestJson<{ preset: DestinationPreset }>('/api/presets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(preset),
+  });
+  return data.preset;
+}
+
+export async function deletePreset(id: string): Promise<void> {
+  await requestJson(`/api/presets/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

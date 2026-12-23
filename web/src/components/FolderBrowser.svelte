@@ -1,8 +1,7 @@
 <script lang="ts">
   import { createFolder, fetchFolders } from '../api/client';
+  import { LAST_PATH_KEY } from '../stores/lastPath';
   import { toasts } from '../stores/toasts.svelte';
-
-  const LAST_PATH_KEY = 'drive-downloader:last-dest-path';
 
   interface Props {
     selectedPath: string;

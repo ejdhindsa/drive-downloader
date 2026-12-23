@@ -4,13 +4,16 @@
     ConflictPolicy,
     CreateJobsPayload,
     CustomHeader,
+    DestinationPreset,
     DuplicateMatch,
     InspectResponse,
     JobSource,
+    PresetOptions,
     TransferMode,
     YtDlpFormat,
     YtDlpOptions as YtDlpOptionValues,
   } from '../api/types';
+  import { LAST_PATH_KEY } from '../stores/lastPath';
   import { toasts } from '../stores/toasts.svelte';
   import { transferStore } from '../stores/transferStore.svelte';
   import { looksLikeCurlCommand, parseCurlCommand } from '../utils/curlParser';
@@ -21,6 +24,7 @@
   import HeadersEditor from './HeadersEditor.svelte';
   import LinkPickerModal from './LinkPickerModal.svelte';
   import MediaNamePreview from './MediaNamePreview.svelte';
+  import PresetBar from './PresetBar.svelte';
   import YtDlpOptions from './YtDlpOptions.svelte';
 
   const ADVANCED_STORAGE_KEY = 'drive-downloader:composer-advanced';
@@ -327,6 +331,32 @@
     } finally {
       inspecting = false;
     }
+  }
+
+  let presetPath = $derived([selectedPath, newSubfolder.trim()].filter(Boolean).join('/'));
+  let presetOptions = $derived<PresetOptions>({
+    mode,
+    conflictPolicy,
+    ytDlpFormat,
+    ytDlpOptions,
+    autoExtract,
+    autoRefreshJellyfin,
+    renameMedia,
+  });
+  let folderBrowserKey = $state(0);
+
+  function applyPreset({ path, options }: DestinationPreset) {
+    localStorage.setItem(LAST_PATH_KEY, path);
+    selectedPath = path;
+    newSubfolder = '';
+    mode = options.mode ?? 'staged';
+    conflictPolicy = options.conflictPolicy ?? 'skip';
+    ytDlpFormat = options.ytDlpFormat ?? 'best-mp4';
+    ytDlpOptions = { ...options.ytDlpOptions };
+    autoExtract = options.autoExtract ?? true;
+    autoRefreshJellyfin = options.autoRefreshJellyfin ?? true;
+    renameMedia = options.renameMedia ?? false;
+    folderBrowserKey += 1;
   }
 
   function basePayload(urls: string[]): CreateJobsPayload {
@@ -657,7 +687,11 @@
       />
     {/if}
 
-    <FolderBrowser bind:selectedPath bind:topFolders />
+    <PresetBar path={presetPath} options={presetOptions} onApply={applyPreset} />
+
+    {#key folderBrowserKey}
+      <FolderBrowser bind:selectedPath bind:topFolders />
+    {/key}
 
     <div class="dest-ribbon mono">
       <span class="dest-dot"></span>

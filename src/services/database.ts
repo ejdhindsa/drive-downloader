@@ -24,6 +24,12 @@ const MIGRATIONS = [
    );
    CREATE INDEX transfers_url ON transfers (url);
    CREATE INDEX transfers_source_url ON transfers (source_url);`,
+  `CREATE TABLE presets (
+     id TEXT PRIMARY KEY,
+     name TEXT NOT NULL,
+     path TEXT NOT NULL,
+     options TEXT NOT NULL
+   );`,
 ];
 
 const openDatabases = new Map<string, { db: DatabaseSync; refs: number }>();
