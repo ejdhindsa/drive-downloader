@@ -91,6 +91,13 @@ const RULES: ErrorRule[] = [
     retryable: false,
   },
   {
+    code: 'archive-damaged',
+    pattern: /^The archive is damaged/i,
+    title: 'The archive is damaged',
+    hint: 'Download it again. If that does not help, look for another copy.',
+    retryable: false,
+  },
+  {
     code: 'private',
     pattern:
       /password-protected|is private|requires sign-in|private video|login required|members-only|is not public|needs? access|HTTP(?: Error)? 401|status=401|authorization failed/i,
