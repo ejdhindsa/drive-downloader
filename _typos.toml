@@ -1,0 +1,3 @@
+[default.extend-words]
+# yt-dlp format selector for "best audio"
+ba = "ba"
