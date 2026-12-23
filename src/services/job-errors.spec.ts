@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { describeJobError } from './job-errors';
+import { parseAria2ErrorLine } from './queue';
 
 describe('describeJobError', () => {
   it.each([
@@ -20,5 +21,25 @@ describe('describeJobError', () => {
     ['something nobody predicted', 'unknown', true],
   ])('%s -> %s', (message, code, retryable) => {
     expect(describeJobError(message)).toMatchObject({ code, retryable });
+  });
+
+  // Captured from aria2c 1.37 in the Alpine image.
+  it.each([
+    ['-> [HttpSkipResponseCommand.cc:218] errorCode=3 Resource not found', 'gone'],
+    ['-> [HttpSkipResponseCommand.cc:239] errorCode=22 The response status is not successful. status=410', 'gone'],
+    ['-> [HttpSkipResponseCommand.cc:239] errorCode=22 The response status is not successful. status=403', 'refused'],
+    ['-> [HttpSkipResponseCommand.cc:239] errorCode=22 The response status is not successful. status=429', 'busy'],
+    ['-> [HttpSkipResponseCommand.cc:215] errorCode=24 Authorization failed.', 'private'],
+    ['-> [HttpSkipResponseCommand.cc:231] errorCode=29 The response status is not successful. status=503', 'network'],
+    ['-> [AbstractCommand.cc:789] errorCode=19 CUID#7 - Name resolution for x.invalid failed:Domain name not found', 'network'],
+    ['Exception: [AbstractCommand.cc:340] errorCode=2 Timeout.', 'network'],
+  ])('understands aria2c: %s', (line, code) => {
+    expect(describeJobError(parseAria2ErrorLine(line)!).code).toBe(code);
+  });
+
+  it('keeps URLs out of aria2c errors and ignores other output', () => {
+    const line = 'Exception: [AbstractCommand.cc:351] errorCode=3 URI=https://x.test/f?token=secret';
+    expect(parseAria2ErrorLine(line)).toBe('errorCode=3');
+    expect(parseAria2ErrorLine('[#1a2b3c 45MiB/100MiB(45%) CN:16 DL:12.5MiB]')).toBeNull();
   });
 });
