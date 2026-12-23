@@ -923,11 +923,14 @@ export class JobQueueManager extends EventEmitter {
     this.appendLog(job, `Retry ${attempt} of ${limit} in ${Math.round(delayMs / 1000)}s`);
   }
 
-  private scheduleNextWake(): void {
+  /** `now` is the time `pumpQueue` used, so a job due in between is not missed by both. */
+  private scheduleNextWake(now: number): void {
     clearTimeout(this.wakeTimer);
+    // Jobs that are already due start when a slot frees up, not on a timer.
     const times = this.jobs
       .filter((job) => job.status === 'queued' && job.notBefore)
-      .map((job) => Date.parse(job.notBefore!));
+      .map((job) => Date.parse(job.notBefore!))
+      .filter((time) => time > now);
     if (times.length === 0) return;
     const delay = Math.min(Math.max(Math.min(...times) - Date.now(), 0), MAX_TIMER_MS);
     this.wakeTimer = setTimeout(() => this.pumpQueue(), delay);
@@ -936,6 +939,7 @@ export class JobQueueManager extends EventEmitter {
 
   private pumpQueue(): void {
     if (this.shuttingDown) return;
+    const now = Date.now();
     while (this.canStartDownload()) {
       // Pick highest-priority queued job first, breaking ties FIFO (oldest queued first).
       const queued = [...this.jobs]
@@ -944,7 +948,7 @@ export class JobQueueManager extends EventEmitter {
           (j) =>
             j.status === 'queued' &&
             !this.activeControllers.has(j.id) &&
-            (!j.notBefore || Date.parse(j.notBefore) <= Date.now()),
+            (!j.notBefore || Date.parse(j.notBefore) <= now),
         );
       queued.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
       const next = queued[0];
@@ -962,7 +966,7 @@ export class JobQueueManager extends EventEmitter {
       });
       this.activeRuns.add(runPromise);
     }
-    this.scheduleNextWake();
+    this.scheduleNextWake(now);
   }
 
   private appendLog(job: Job, message: string): void {
