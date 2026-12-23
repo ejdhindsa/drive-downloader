@@ -2,6 +2,8 @@
   import { cancelAllActive, clearFinishedJobs, restoreJobs, retryAllFailed } from '../api/client';
   import { toasts } from '../stores/toasts.svelte';
   import { transferStore } from '../stores/transferStore.svelte';
+  import { formatDayTime, formatRoughDuration } from '../utils/format';
+  import HoldControls from './HoldControls.svelte';
   import JobCard from './JobCard.svelte';
 
   type FilterTab = 'all' | 'active' | 'completed' | 'failed';
@@ -39,6 +41,16 @@
         j.destinationRemote.toLowerCase().includes(q)
       );
     });
+  });
+
+  let estimateText = $derived.by(() => {
+    const { estimate, queueState } = transferStore;
+    if (!estimate || queueState.hold) return null;
+    const doneAt = formatDayTime(new Date(Date.now() + estimate.seconds * 1000).toISOString());
+    const { unknownSizes: unknown } = estimate;
+    const rest =
+      unknown > 0 ? `, plus ${unknown} ${unknown === 1 ? 'link' : 'links'} of unknown size` : '';
+    return `About ${formatRoughDuration(estimate.seconds)} left, done around ${doneAt}${rest}`;
   });
 
   const tabs = $derived<Array<{ id: FilterTab; label: string; count: number }>>([
@@ -94,7 +106,11 @@
   <div class="queue-head">
     <div>
       <h2>Transfer Queue</h2>
-      <p class="queue-sub">Live status, progress, and per-job output</p>
+      {#if estimateText}
+        <p class="queue-estimate">{estimateText}</p>
+      {:else}
+        <p class="queue-sub">Live status, progress, and per-job output</p>
+      {/if}
     </div>
 
     <div class="bulk-actions">
@@ -129,6 +145,8 @@
         {busyBulk === 'clear' ? 'Clearing...' : 'Clear Finished'}
       </button>
     </div>
+
+    <HoldControls />
   </div>
 
   <div class="toolbar">
@@ -211,7 +229,8 @@
     line-height: var(--uw-line-height-tight);
   }
 
-  .queue-sub {
+  .queue-sub,
+  .queue-estimate {
     color: var(--uw-fg-muted);
     font-size: var(--uw-font-size-xs);
     margin-top: var(--uw-space-0-5);
