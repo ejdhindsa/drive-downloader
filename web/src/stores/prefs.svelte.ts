@@ -2,14 +2,23 @@ const STORAGE_KEY = 'drive-downloader:prefs';
 
 export type LogVoice = 'plain' | 'facility' | 'forge' | 'noir';
 
+export type FoxOutfit = 'auto' | 'none' | 'scarf' | 'glasses' | 'hat' | 'crown' | 'santa';
+
 interface Prefs {
   fox: boolean;
+  outfit: FoxOutfit;
   logVoice: LogVoice;
   sounds: boolean;
   confetti: boolean;
 }
 
-const DEFAULTS: Prefs = { fox: true, logVoice: 'plain', sounds: false, confetti: false };
+const DEFAULTS: Prefs = {
+  fox: true,
+  outfit: 'auto',
+  logVoice: 'plain',
+  sounds: false,
+  confetti: false,
+};
 
 function readPrefs(): Prefs {
   try {
