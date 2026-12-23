@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Self-hosted URL-to-Google-Drive downloader with aria2c, archive auto-extraction, and rclone streaming",
   "main": "dist/src/server.js",
+  "bin": {
+    "drivedl": "cli/drivedl.mjs"
+  },
   "type": "commonjs",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
