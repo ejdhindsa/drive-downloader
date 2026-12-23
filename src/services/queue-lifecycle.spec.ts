@@ -234,6 +234,30 @@ describe('scheduled start', () => {
   });
 });
 
+describe('checksums', () => {
+  // SHA-256 of "payload", which the aria2c stub writes.
+  const GOOD = '239f59ed55e737c77147cf55ad0c1b030b6d7ee748a7426952f9b852d5a935e5';
+
+  it('uploads a file that matches and logs the check', async () => {
+    harness = await createQueueHarness();
+    const [job] = await harness.enqueue({ urls: [URL_A], checksum: GOOD });
+    const done = await harness.waitForStatus(job.id, 'completed');
+    expect(done.logs.some((line) => line.includes('Checksum verified (sha256'))).toBe(true);
+  });
+
+  it('never uploads a damaged file and downloads it afresh on retry', async () => {
+    harness = await createQueueHarness({
+      config: { autoRetryLimit: 1, autoRetryDelaysMs: [1] },
+    });
+    const [job] = await harness.enqueue({ urls: [URL_A], checksum: 'a'.repeat(64) });
+    const failed = await harness.waitForStatus(job.id, 'failed');
+    expect(failed.errorInfo?.code).toBe('checksum');
+    expect(await harness.log('rclone')).not.toContain(' move ');
+    const dirs = [...(await harness.log('aria2c')).matchAll(/--dir=(\S+)/g)].map((m) => m[1]);
+    expect(new Set(dirs).size).toBe(2);
+  });
+});
+
 describe('the step a job stopped at', () => {
   it('records a download failure and an upload failure separately', async () => {
     harness = await createQueueHarness();

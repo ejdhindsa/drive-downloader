@@ -1,3 +1,4 @@
+import { toChecksum } from '../../utils/checksum';
 import { readBoundedText, safeFetch } from '../../utils/security';
 import type { ResolvedTarget } from '../../types';
 import type { ResolverContext, ResolverOutput, UrlResolver } from '../types';
@@ -12,6 +13,7 @@ interface PixeldrainFileInfo {
   availability?: string;
   success?: boolean;
   message?: string;
+  hash_sha256?: string;
 }
 
 interface PixeldrainListResponse {
@@ -84,6 +86,7 @@ export const pixeldrainResolver: UrlResolver = {
                 ? data.size
                 : undefined,
             mimeType: typeof data.mime_type === 'string' ? data.mime_type : undefined,
+            checksum: toChecksum('sha256', data.hash_sha256),
             sourceUrl: url.toString(),
             hoster: 'Pixeldrain',
           },
@@ -126,6 +129,7 @@ export const pixeldrainResolver: UrlResolver = {
             ? file.size
             : undefined,
         mimeType: typeof file.mime_type === 'string' ? file.mime_type : undefined,
+        checksum: toChecksum('sha256', file.hash_sha256),
         sourceUrl: url.toString(),
         hoster: 'Pixeldrain',
       });

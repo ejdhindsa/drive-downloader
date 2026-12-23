@@ -142,6 +142,7 @@ export interface CreateJobsPayload {
   autoExtract: boolean;
   /** ISO time to start at. Omit to start as soon as a slot is free. */
   startAt?: string;
+  checksum?: string;
   archivePassword?: string;
   autoRefreshJellyfin: boolean;
   headers?: CustomHeader[];

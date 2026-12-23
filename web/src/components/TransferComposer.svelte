@@ -42,6 +42,7 @@
   let autoRefreshJellyfin = $state(true);
   let headers = $state<CustomHeader[]>([]);
   let startAt = $state('');
+  let checksum = $state('');
   let submitting = $state(false);
   let inspecting = $state(false);
   let inspectResult = $state<InspectResponse | null>(null);
@@ -444,11 +445,13 @@
         archivePassword: !isDirect && autoExtract && archivePassword ? archivePassword : undefined,
         autoRefreshJellyfin: transferStore.hasMediaRefresh ? autoRefreshJellyfin : false,
         headers: activeHeaders,
+        checksum: !isBatch && !isDirect && checksum.trim() ? checksum.trim() : undefined,
         startAt: startAt ? new Date(startAt).toISOString() : undefined,
       });
 
       rawUrls = '';
       customFilename = '';
+      checksum = '';
       archivePassword = '';
       inspectResult = null;
       toasts.push(
@@ -757,6 +760,22 @@
                 placeholder={isBatch ? 'Disabled for batches' : 'Auto-detect from URL'}
               />
             </div>
+          </div>
+
+          <div class="field">
+            <label for="checksum">Checksum (optional)</label>
+            <input
+              id="checksum"
+              type="text"
+              class="mono"
+              bind:value={checksum}
+              disabled={isBatch || isDirect}
+              placeholder={isDirect
+                ? 'Staged mode only'
+                : isBatch
+                  ? 'Disabled for batches'
+                  : 'SHA-256, SHA-1, SHA-512 or MD5 from the download page'}
+            />
           </div>
 
           <div class="field">

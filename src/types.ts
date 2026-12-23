@@ -34,6 +34,13 @@ export interface JobSource {
   name?: string;
 }
 
+export type ChecksumAlgorithm = 'md5' | 'sha1' | 'sha256' | 'sha512';
+
+export interface Checksum {
+  algorithm: ChecksumAlgorithm;
+  value: string;
+}
+
 export interface JobErrorInfo {
   code: string;
   title: string;
@@ -75,6 +82,7 @@ export interface Job {
   /** Set once files are ready, relative to the run folder: an interrupted upload skips the download. */
   uploadDir?: string;
   hasArchivePassword?: boolean;
+  checksum?: Checksum;
   createdAt: string;
   startedAt?: string;
   finishedAt?: string;
@@ -94,6 +102,7 @@ export interface CreateJobsRequest {
   autoExtract: boolean;
   /** ISO time to start at. Omit to start as soon as a slot is free. */
   startAt?: string;
+  checksum?: string;
   archivePassword?: string;
   autoRefreshJellyfin: boolean;
   headers?: CustomHeader[];
@@ -137,6 +146,7 @@ export interface ResolvedTarget {
   sizeBytes?: number;
   mimeType?: string;
   headers?: CustomHeader[];
+  checksum?: Checksum;
   sourceUrl?: string;
   hoster: string;
   category?: FileCategory;

@@ -1,3 +1,4 @@
+import { toChecksum } from '../../utils/checksum';
 import { readBoundedText, safeFetch } from '../../utils/security';
 import type { ResolvedTarget } from '../../types';
 import type { ResolverContext, ResolverOutput, UrlResolver } from '../types';
@@ -8,6 +9,7 @@ interface ArchiveOrgFile {
   size?: number | string;
   format?: string;
   private?: boolean | string;
+  sha1?: string;
 }
 
 interface ArchiveOrgMetadata {
@@ -124,6 +126,7 @@ export const archiveOrgResolver: UrlResolver = {
         downloadUrl: `https://archive.org/download/${encodeURIComponent(id)}/${encodedPath}`,
         filename: normalizeHosterFilename(file.name),
         sizeBytes: parseFileSize(file.size),
+        checksum: toChecksum('sha1', file.sha1),
         sourceUrl: url.toString(),
         hoster: 'Archive.org',
       });
