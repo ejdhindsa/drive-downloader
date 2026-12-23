@@ -1,9 +1,18 @@
 <script lang="ts">
   import { toasts } from '../stores/toasts.svelte';
+
+  let stack = $state<HTMLDivElement | null>(null);
+
+  // A popover opened after a modal dialog sits above it, so toasts stay visible there.
+  $effect(() => {
+    if (!stack || toasts.items.length === 0) return;
+    if (stack.matches(':popover-open')) stack.hidePopover();
+    stack.showPopover();
+  });
 </script>
 
 {#if toasts.items.length > 0}
-  <div class="toast-stack" role="status" aria-live="polite">
+  <div class="toast-stack" popover="manual" role="status" aria-live="polite" bind:this={stack}>
     {#each toasts.items as toast (toast.id)}
       <div class="toast variant-{toast.variant}">
         <span class="toast-msg">{toast.message}</span>
@@ -23,6 +32,12 @@
 <style>
   .toast-stack {
     position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    background: none;
     right: var(--uw-space-5);
     bottom: var(--uw-space-5);
     z-index: var(--uw-z-toast);
