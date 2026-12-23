@@ -647,6 +647,7 @@ export class JobQueueManager extends EventEmitter {
       if (timer) clearTimeout(timer);
     }
     await this.store.save(this.jobs);
+    this.store.close();
   }
 
   private pumpQueue(): void {

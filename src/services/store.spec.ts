@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { JobStore, trimJobHistory, verifyWritableDirectory } from './store';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { JobStore, verifyWritableDirectory } from './store';
 import type { Job } from '../types';
 
 function makeJob(id: string, status: Job['status']): Job {
@@ -31,48 +31,73 @@ function makeJob(id: string, status: Job['status']): Job {
 }
 
 describe('JobStore & directory checks', () => {
-  it('quarantines corrupt jobs.json, preserves active/queued jobs on trim, and redacts headers on save', async () => {
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'drive-dl-store-'));
-    try {
-      const dataDir = path.join(tmpDir, 'data');
-      await fs.mkdir(dataDir, { recursive: true });
-      const jobsFile = path.join(dataDir, 'jobs.json');
-      await fs.writeFile(jobsFile, '{not valid json', 'utf8');
+  let dataDir: string;
+  beforeEach(async () => {
+    dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'drive-dl-store-'));
+  });
+  afterEach(() => fs.rm(dataDir, { recursive: true, force: true }));
 
-      const store = new JobStore(dataDir);
-      const loaded = await store.init();
-      expect(loaded).toEqual([]);
+  async function reopen(store: JobStore): Promise<Job[]> {
+    store.close();
+    const next = new JobStore(dataDir);
+    const jobs = await next.init();
+    next.close();
+    return jobs;
+  }
 
-      await expect(fs.stat(jobsFile)).rejects.toThrow(/ENOENT/);
-      const entries = await fs.readdir(dataDir);
-      const corruptFile = entries.find((name) => name.startsWith('jobs.json.corrupt-'));
-      expect(corruptFile).toBeTruthy();
-      expect(await fs.readFile(path.join(dataDir, corruptFile!), 'utf8')).toBe('{not valid json');
+  it('keeps unfinished jobs on trim, preserves order and never stores raw credentials', async () => {
+    const store = new JobStore(dataDir);
+    await store.init();
 
-      const finished = Array.from({ length: 210 }, (_, i) => makeJob(`fin-${i}`, 'completed'));
-      const queuedTail = makeJob('queued-tail', 'queued');
-      const downloadingHead = makeJob('active-head', 'downloading');
-      downloadingHead.headers = [{ name: 'Cookie', value: 'raw-secret' }];
-      const all = [downloadingHead, ...finished, queuedTail];
+    const finished = Array.from({ length: 210 }, (_, i) => makeJob(`fin-${i}`, 'completed'));
+    const head = makeJob('head', 'paused');
+    head.headers = [{ name: 'Cookie', value: 'raw-secret' }];
+    await store.save([head, ...finished, makeJob('tail', 'paused')]);
 
-      const trimmed = trimJobHistory(all, 200);
-      expect(trimmed).toHaveLength(202);
-      expect(trimmed.some((j) => j.id === 'active-head')).toBe(true);
-      expect(trimmed.some((j) => j.id === 'queued-tail')).toBe(true);
-      expect(trimmed.filter((j) => j.status === 'completed')).toHaveLength(200);
-
-      await store.save(all);
-      const postSaveEntries = await fs.readdir(dataDir);
-      expect(postSaveEntries).not.toContain('jobs.json.tmp');
-      const rawDisk = await fs.readFile(jobsFile, 'utf8');
-      expect(rawDisk).not.toContain('raw-secret');
-
-      const persisted = JSON.parse(rawDisk) as Job[];
-      expect(persisted).toHaveLength(202);
-      expect(persisted[0].headers[0].value).toBe('[REDACTED]');
-    } finally {
-      await fs.rm(tmpDir, { recursive: true, force: true });
+    const jobs = await reopen(store);
+    expect(jobs).toHaveLength(202);
+    expect(jobs.map((j) => j.id).slice(0, 2)).toEqual(['head', 'fin-0']);
+    expect(jobs.at(-1)?.id).toBe('tail');
+    expect(jobs[0].headers[0].value).toBe('[REDACTED]');
+    const files = await fs.readdir(dataDir);
+    for (const file of files) {
+      expect(await fs.readFile(path.join(dataDir, file), 'latin1')).not.toContain('raw-secret');
     }
+  });
+
+  it('removes deleted jobs and updates changed ones', async () => {
+    const store = new JobStore(dataDir);
+    await store.init();
+    const [a, b, c] = ['a', 'b', 'c'].map((id) => makeJob(id, 'completed'));
+    await store.save([a, b, c]);
+    await store.save([c, { ...a, phaseLabel: 'Changed' }]);
+
+    const jobs = await reopen(store);
+    expect(jobs.map((j) => [j.id, j.phaseLabel])).toEqual([
+      ['c', 'completed'],
+      ['a', 'Changed'],
+    ]);
+  });
+
+  it('imports an existing jobs.json once and keeps the original file', async () => {
+    const legacy = path.join(dataDir, 'jobs.json');
+    await fs.writeFile(legacy, JSON.stringify([makeJob('old', 'completed')]));
+
+    const store = new JobStore(dataDir);
+    expect((await store.init()).map((j) => j.id)).toEqual(['old']);
+    expect(await fs.readdir(dataDir)).toContain('jobs.json.migrated');
+    await store.save([]);
+    expect(await reopen(store)).toEqual([]);
+  });
+
+  it('moves a corrupt jobs.json aside and starts empty', async () => {
+    await fs.writeFile(path.join(dataDir, 'jobs.json'), '{not valid json');
+    const store = new JobStore(dataDir);
+    expect(await store.init()).toEqual([]);
+    store.close();
+
+    const corrupt = (await fs.readdir(dataDir)).find((n) => n.startsWith('jobs.json.corrupt-'));
+    expect(await fs.readFile(path.join(dataDir, corrupt!), 'utf8')).toBe('{not valid json');
   });
 
   it('fails fast with a PUID/PGID message when a directory is not writable', async () => {

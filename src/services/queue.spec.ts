@@ -16,6 +16,7 @@ import {
   listRemainingFiles,
   runRcloneCopyUrl,
 } from './rclone';
+import { DATABASE_FILENAME } from './database';
 import { JobStore } from './store';
 
 function makeTestConfig(tmpDir: string, maxConcurrentJobs = 2): AppConfig {
@@ -484,7 +485,7 @@ describe('JobQueueManager concurrency, cancellation, retry, and redaction', () =
     }
   });
 
-  it('redacts sensitive headers in events, listJobs, and jobs.json while retaining them in memory for execution', async () => {
+  it('redacts sensitive headers in events, listJobs, and the database while retaining them in memory for execution', async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'drive-dl-redact-'));
     try {
       const config = makeTestConfig(tmpDir, 1);
@@ -531,7 +532,11 @@ describe('JobQueueManager concurrency, cancellation, retry, and redaction', () =
       expect(created.headers[0].value).toBe('[REDACTED]');
       expect(emittedJobs.every((j) => j.headers[0].value === '[REDACTED]')).toBe(true);
 
-      const persistedRaw = await fs.readFile(path.join(config.dataDir, 'jobs.json'), 'utf8');
+      await queue.shutdown();
+      const persistedRaw = await fs.readFile(
+        path.join(config.dataDir, DATABASE_FILENAME),
+        'latin1',
+      );
       expect(persistedRaw).not.toContain('real-secret-token');
       expect(persistedRaw).toContain('[REDACTED]');
     } finally {
