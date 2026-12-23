@@ -11,6 +11,7 @@ import {
   registerHttpSecurity,
 } from './middleware/http-security';
 import { registerExternalApi } from './routes/external';
+import { registerUploads } from './routes/uploads';
 import { ApiTokenStore } from './services/api-tokens';
 import { hasAnyMediaRefreshTarget, refreshMediaTargets } from './services/media-refresh';
 import { planMediaName } from './services/media-naming';
@@ -20,6 +21,7 @@ import { DuplicateTransferError, JobQueueManager } from './services/queue';
 import { createDriveDirectory, findDriveUrl, listDriveDirectories } from './services/rclone';
 import { JobStore, verifyWritableDirectory } from './services/store';
 import { SystemStatsCollector } from './services/system-stats';
+import { UploadReceiver } from './services/uploads';
 import { configureYtDlpBinary, getYtDlpBinary, updateYtDlp } from './services/ytdlp-binary';
 import {
   configureYtDlpCookies,
@@ -85,10 +87,18 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
   });
   registerExternalApi(app, { queue, presets, tokens });
 
+  const receiver = new UploadReceiver({
+    stagingDir: config.stagingDir,
+    minFreeDiskBytes: config.minFreeDiskBytes,
+    freeDiskSpace: (neededBytes) => queue.freeDiskSpace(neededBytes),
+    onBytes: (bytes) => queue.getTraffic().add('down', bytes),
+  });
+  registerUploads(app, { queue, receiver });
+
   const cleanupTimer = setInterval(() => {
-    void queue
-      .expireKeptFiles()
-      .catch((err) => app.log.error(err, 'Cleaning up old files failed'));
+    void Promise.all([queue.expireKeptFiles(), receiver.forgetAbandoned()]).catch((err) =>
+      app.log.error(err, 'Cleaning up old files failed'),
+    );
   }, CLEANUP_INTERVAL_MS);
   cleanupTimer.unref();
 

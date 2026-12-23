@@ -57,8 +57,9 @@ describe('history', () => {
     });
 
     record('secret', { headers: [{ name: 'Cookie', value: '[REDACTED]' }] });
+    record('mine', { url: 'upload:mine.mkv', origin: 'upload' });
     const byId = new Map(history.search().entries.map((e) => [e.id, e.canRepeat]));
-    expect([byId.get('film'), byId.get('secret')]).toEqual([true, false]);
+    expect([byId.get('film'), byId.get('secret'), byId.get('mine')]).toEqual([true, false, false]);
     expect(() => history.buildRepeat('secret', 'gdrive:Media')).toThrow(/login/);
   });
 

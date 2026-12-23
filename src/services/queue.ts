@@ -260,6 +260,8 @@ const JOB_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const LOST_CREDENTIALS_MESSAGE =
   'This job used a login header or archive password, which are never saved to disk. Queue the link again.';
 
+const LOST_UPLOAD_MESSAGE = 'The files you sent are no longer on the server. Send them again.';
+
 /** The single file or folder a user would want to open, or '' when there are several. */
 function describeUpload(files: string[], job: Job): string {
   if (files.length === 1) return files[0];
@@ -536,7 +538,8 @@ export class JobQueueManager extends EventEmitter {
 
   private async assertRunnable(job: Job): Promise<void> {
     if (this.hasLostCredentials(job)) throw new Error(LOST_CREDENTIALS_MESSAGE);
-    await validatePublicUrl(job.url);
+    if (job.origin !== 'upload') await validatePublicUrl(job.url);
+    else if (!job.downloadComplete) throw new Error(LOST_UPLOAD_MESSAGE);
   }
 
   private async discardStaging(job: Job): Promise<void> {
@@ -697,6 +700,56 @@ export class JobQueueManager extends EventEmitter {
     this.pumpQueue();
     this.linkChecker.wake();
 
+    return created.map(redactJobForOutput);
+  }
+
+  /** Queues files that are already on the server because the user sent them from a device. */
+  async enqueueUploads(
+    req: Omit<CreateJobsRequest, 'urls'>,
+    files: Array<{ name: string; path: string }>,
+  ): Promise<Job[]> {
+    if (files.length === 0) throw new Error('Send at least one file');
+    const settings = parseTransferSettings({ ...req, mode: 'staged' });
+    const { relativeDir, ...destination } = parseDestination(req);
+    const now = new Date().toISOString();
+    const byName = new Map(files.map((file) => [file.name, file]));
+    const groups: MultipartGroup[] = settings.autoExtract
+      ? groupMultipartUrls([...byName.keys()], new Map([...byName.keys()].map((n) => [n, n])))
+      : [...byName.keys()].map((name) => ({ urls: [name] }));
+
+    const created: Job[] = [];
+    for (const { urls: names, groupName } of groups) {
+      const id = crypto.randomUUID();
+      const stagingRun = crypto.randomUUID().slice(0, 8);
+      const runDir = path.join(this.config.stagingDir, id, stagingRun);
+      await fs.mkdir(runDir, { recursive: true });
+      for (const name of names) await fs.rename(byName.get(name)!.path, path.join(runDir, name));
+      if (settings.archivePassword) this.livePasswords.set(id, settings.archivePassword);
+      created.push({
+        id,
+        url: `upload:${encodeURIComponent(groupName ?? names[0])}`,
+        partUrls:
+          names.length > 1 ? names.map((name) => `upload:${encodeURIComponent(name)}`) : undefined,
+        origin: 'upload',
+        ...destination,
+        destinationRemote: `${this.config.rcloneRoot}/${relativeDir}`,
+        resolvedFilename: groupName ?? names[0],
+        resolverName: 'Your device',
+        ...jobFieldsOf(settings),
+        headers: [],
+        status: 'queued',
+        phaseLabel: 'Queued',
+        progress: defaultProgress(),
+        logs: [`[${now}] Received ${names.length} file(s) -> ${this.config.rcloneRoot}/${relativeDir}`],
+        stagingRun,
+        downloadComplete: true,
+        createdAt: now,
+      });
+    }
+    this.jobs = trimJobHistory([...created.slice().reverse(), ...this.jobs]);
+    await this.store.save(this.jobs);
+    this.emit('jobs-changed', this.listJobs());
+    this.pumpQueue();
     return created.map(redactJobForOutput);
   }
 
@@ -882,7 +935,8 @@ export class JobQueueManager extends EventEmitter {
 
   /** Changes nothing when the job cannot run, so the kept files survive a refusal. */
   private async requeue(job: Job, fix: RetryFix = {}): Promise<void> {
-    const isUseless = FETCH_AGAIN_CODES.has(job.errorInfo?.code ?? '');
+    const isUseless =
+      job.origin !== 'upload' && FETCH_AGAIN_CODES.has(job.errorInfo?.code ?? '');
     if (fix.downloadAgain || (isUseless && !fix.keepArchive && !fix.acceptWarnings)) {
       await this.assertRunnable({ ...job, downloadComplete: undefined, uploadDir: undefined });
       await this.discardStaging(job);
@@ -1509,6 +1563,7 @@ export class JobQueueManager extends EventEmitter {
     if (job.downloadComplete && (await listDownloads()).length > 0) {
       this.appendLog(job, 'Files are already on the server; skipping the download');
     } else {
+      if (job.origin === 'upload') throw new Error(LOST_UPLOAD_MESSAGE);
       job.downloadComplete = undefined;
       await this.downloadToStaging(job, jobStagingDir, signal);
       job.downloadComplete = true;

@@ -32,7 +32,7 @@ type SavedRequest = Pick<
 >;
 
 function describeRequest(job: Job): SavedRequest | null {
-  if (job.headers.length > 0) return null;
+  if (job.origin === 'upload' || job.headers.length > 0) return null;
   return {
     urls: job.partUrls ?? [job.url],
     mode: job.mode,

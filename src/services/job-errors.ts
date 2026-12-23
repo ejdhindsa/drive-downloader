@@ -14,6 +14,13 @@ const RULES: ErrorRule[] = [
     retryable: false,
   },
   {
+    code: 'file-expired',
+    pattern: /files you sent are no longer on the server/i,
+    title: 'The files are no longer on the server',
+    hint: 'Files you send are kept for a day after a failure. Send them again.',
+    retryable: false,
+  },
+  {
     code: 'risky-files',
     pattern: /^Programs found in this download/i,
     title: 'There are programs in this download',
