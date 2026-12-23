@@ -4,7 +4,7 @@ import EventEmitter from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AppConfig } from '../config';
-import { GIB, MIB, REDACTED_VALUE } from '../consts';
+import { DEFAULT_MAX_CONCURRENT_UPLOADS, GIB, MIB, REDACTED_VALUE } from '../consts';
 import type {
   CreateJobsRequest,
   CustomHeader,
@@ -227,6 +227,9 @@ export class JobQueueManager extends EventEmitter {
   private readonly livePasswords = new Map<string, string>();
   private readonly pausedIds = new Set<string>();
   private readonly presence: ClientPresenceTracker;
+  private readonly uploadPhaseIds = new Set<string>();
+  private readonly uploadWaiters: Array<() => void> = [];
+  private uploadsRunning = 0;
   private prioritySeq = 1;
   private shuttingDown = false;
 
@@ -721,9 +724,51 @@ export class JobQueueManager extends EventEmitter {
     this.store.close();
   }
 
+  private get maxUploads(): number {
+    return this.config.maxConcurrentUploads ?? DEFAULT_MAX_CONCURRENT_UPLOADS;
+  }
+
+  private canStartDownload(): boolean {
+    const downloading = this.activeControllers.size - this.uploadPhaseIds.size;
+    // Finished downloads waiting to upload still use disk, so stop when they pile up.
+    return (
+      downloading < this.config.maxConcurrentJobs && this.uploadWaiters.length < this.maxUploads
+    );
+  }
+
+  /** Frees the job's download slot, then waits for an upload slot. Returns the release function. */
+  private async acquireUploadSlot(job: Job, signal: AbortSignal): Promise<() => void> {
+    this.uploadPhaseIds.add(job.id);
+    if (this.uploadsRunning >= this.maxUploads) {
+      job.phaseLabel = 'Waiting for an upload slot';
+      this.emitJob(job, true);
+      await new Promise<void>((resolve, reject) => {
+        const start = () => {
+          signal.removeEventListener('abort', cancel);
+          resolve();
+        };
+        const cancel = () => {
+          this.uploadWaiters.splice(this.uploadWaiters.indexOf(start), 1);
+          reject(new Error('Cancelled'));
+        };
+        this.uploadWaiters.push(start);
+        signal.addEventListener('abort', cancel, { once: true });
+        this.pumpQueue();
+      });
+    } else {
+      this.uploadsRunning += 1;
+      this.pumpQueue();
+    }
+    return () => {
+      const next = this.uploadWaiters.shift();
+      if (next) next();
+      else this.uploadsRunning -= 1;
+    };
+  }
+
   private pumpQueue(): void {
     if (this.shuttingDown) return;
-    while (this.activeControllers.size < this.config.maxConcurrentJobs) {
+    while (this.canStartDownload()) {
       // Pick highest-priority queued job first, breaking ties FIFO (oldest queued first).
       const queued = [...this.jobs]
         .reverse()
@@ -870,6 +915,7 @@ export class JobQueueManager extends EventEmitter {
       }
 
       this.activeControllers.delete(job.id);
+      this.uploadPhaseIds.delete(job.id);
       this.lastEmitAt.delete(job.id);
       const beforeCount = this.jobs.length;
       this.jobs = trimJobHistory(this.jobs);
@@ -1220,8 +1266,21 @@ export class JobQueueManager extends EventEmitter {
     signal: AbortSignal,
   ): Promise<void> {
     job.status = 'uploading';
-    job.phaseLabel = 'Uploading to Google Drive';
     job.progress = defaultProgress();
+    const releaseUploadSlot = await this.acquireUploadSlot(job, signal);
+    try {
+      await this.moveToDrive(job, uploadSourceDir, signal);
+    } finally {
+      releaseUploadSlot();
+    }
+  }
+
+  private async moveToDrive(
+    job: Job,
+    uploadSourceDir: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    job.phaseLabel = 'Uploading to Google Drive';
     this.appendLog(job, `Running rclone move -> ${job.destinationRemote}`);
     this.emitJob(job, true);
 

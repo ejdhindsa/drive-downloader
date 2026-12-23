@@ -1,6 +1,7 @@
 import path from 'node:path';
 import {
   DEFAULT_MAX_CONCURRENT_JOBS,
+  DEFAULT_MAX_CONCURRENT_UPLOADS,
   DEFAULT_MAX_EXTRACT_SIZE_GB,
   DEFAULT_MIN_FREE_DISK_GB,
   DEFAULT_NOTIFY_INACTIVE_SECONDS,
@@ -17,6 +18,7 @@ export interface AppConfig {
   stagingDir: string;
   dataDir: string;
   maxConcurrentJobs: number;
+  maxConcurrentUploads?: number;
   minFreeDiskBytes: number;
   maxExtractBytes: number;
   downloadProxy: string;
@@ -62,6 +64,10 @@ export function loadConfig(): AppConfig {
     dataDir: path.resolve(process.env.DATA_DIR?.trim() || '/app/data'),
     maxConcurrentJobs: Math.min(
       parsePositiveInt(process.env.MAX_CONCURRENT_JOBS, DEFAULT_MAX_CONCURRENT_JOBS),
+      MAX_CONCURRENT_JOBS_CAP,
+    ),
+    maxConcurrentUploads: Math.min(
+      parsePositiveInt(process.env.MAX_CONCURRENT_UPLOADS, DEFAULT_MAX_CONCURRENT_UPLOADS),
       MAX_CONCURRENT_JOBS_CAP,
     ),
     minFreeDiskBytes: minFreeGb * GIB,

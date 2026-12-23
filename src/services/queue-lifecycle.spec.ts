@@ -99,6 +99,65 @@ describe('restarting the server', () => {
   });
 });
 
+describe('separate download and upload limits', () => {
+  it('starts the next download while uploads are busy, and stops when uploads pile up', async () => {
+    harness = await createQueueHarness({
+      config: { maxConcurrentJobs: 1, maxConcurrentUploads: 1 },
+    });
+    const uploads = new Map<string, () => void>();
+    (
+      harness.queue as unknown as { moveToDrive: (job: { id: string }) => Promise<void> }
+    ).moveToDrive = (job) => new Promise((resolve) => uploads.set(job.id, resolve));
+
+    const jobs = await harness.enqueue({
+      urls: [1, 2, 3].map((n) => `https://93.184.216.34/${n}.bin`),
+    });
+    const [first, second, third] = jobs.map((j) => j.id);
+
+    await waitFor(() => uploads.has(first));
+    await waitFor(() => harness.queue.getJob(second)?.phaseLabel === 'Waiting for an upload slot');
+    expect(harness.queue.getJob(third)?.status).toBe('queued');
+    expect([...uploads.keys()]).toEqual([first]);
+
+    uploads.get(first)!();
+    await waitFor(() => uploads.has(second));
+    uploads.get(second)!();
+    await waitFor(() => uploads.has(third));
+    uploads.get(third)!();
+    await harness.waitForStatus(third, 'completed');
+  });
+
+  it('gives the slot to the next job when a waiting upload is cancelled', async () => {
+    harness = await createQueueHarness({
+      config: { maxConcurrentJobs: 2, maxConcurrentUploads: 1 },
+    });
+    const uploads = new Map<string, () => void>();
+    (
+      harness.queue as unknown as { moveToDrive: (job: { id: string }) => Promise<void> }
+    ).moveToDrive = (job) => new Promise((resolve) => uploads.set(job.id, resolve));
+    const jobs = await harness.enqueue({
+      urls: [1, 2, 3].map((n) => `https://93.184.216.34/${n}.bin`),
+    });
+
+    await waitFor(() => uploads.size === 1);
+    const waiting = () =>
+      harness.queue.listJobs().find((j) => j.phaseLabel === 'Waiting for an upload slot');
+    await waitFor(() => Boolean(waiting()));
+    const cancelled = waiting()!.id;
+    await harness.queue.cancelJob(cancelled);
+    await harness.waitForStatus(cancelled, 'cancelled');
+
+    [...uploads.values()][0]();
+    await waitFor(() => uploads.size === 2);
+    [...uploads.values()][1]();
+    await waitFor(
+      () => harness.queue.listJobs().filter((j) => j.status === 'completed').length === 2,
+    );
+    expect(uploads.has(cancelled)).toBe(false);
+    expect(jobs).toHaveLength(3);
+  });
+});
+
 describe('the step a job stopped at', () => {
   it('records a download failure and an upload failure separately', async () => {
     harness = await createQueueHarness();
