@@ -169,7 +169,9 @@ export function registerHttpSecurity(
       return reply.code(403).send({ error: csrfError });
     }
 
-    if (request.url.startsWith('/api/')) {
+    // One large file from a phone is hundreds of chunks, each for an upload opened before.
+    const isUploadChunk = request.method === 'PUT' && request.url.startsWith('/api/uploads/');
+    if (request.url.startsWith('/api/') && !isUploadChunk) {
       const decision = rateLimiter.check(request.ip || 'unknown');
       if (!decision.allowed) {
         reply.header('Retry-After', String(decision.retryAfterSeconds));

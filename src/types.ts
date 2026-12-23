@@ -106,6 +106,8 @@ export interface Job {
   downloadMs?: number;
   uploadMs?: number;
   checksum?: Checksum;
+  /** Set for files sent from the user's own device, which have no link to fetch again. */
+  origin?: 'upload';
   /** Everything is in staging, so a retry can skip the download. */
   downloadComplete?: boolean;
   /** The staged files passed their checks and have their final names. */
