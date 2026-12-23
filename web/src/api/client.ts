@@ -171,14 +171,6 @@ export function triggerMediaRefresh(): Promise<RefreshResponse> {
   });
 }
 
-export async function sendPresenceHeartbeat(): Promise<void> {
-  try {
-    await fetch('/api/presence', { method: 'POST' });
-  } catch {
-    // Presence heartbeats are best-effort.
-  }
-}
-
 export function fetchYtDlpStatus(): Promise<YtDlpStatus> {
   return requestJson<YtDlpStatus>('/api/ytdlp');
 }

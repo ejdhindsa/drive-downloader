@@ -1,143 +1,156 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../config';
+import { type QueueHarness, createQueueHarness, makeConfig, waitFor } from '../testing/harness';
 import {
-  ClientPresenceTracker,
-  dispatchJobNotification,
+  type JobNotification,
+  NotificationBatcher,
+  dispatchNotifications,
   hasConfiguredNotificationChannel,
 } from './notifications';
 
-const PUBLIC_LOOKUP = async () => [{ address: '93.184.216.34' }];
+const lookupFn = async () => [{ address: '93.184.216.34' }];
+const DISCORD = 'https://discord.com/api/webhooks/123/secret-hook';
+const ALL_CHANNELS: Partial<AppConfig> = {
+  discordWebhookUrl: DISCORD,
+  ntfyUrl: 'https://ntfy.sh/my-private-topic',
+  telegramBotToken: '12345:bot-secret',
+  telegramChatId: '99999',
+};
 
-function baseConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+function event(name: string, error?: string): JobNotification {
   return {
-    port: 3000,
-    host: '127.0.0.1',
-    rcloneRoot: 'gdrive:Media',
-    rcloneConfig: '/tmp/rclone.conf',
-    stagingDir: '/tmp/staging',
-    dataDir: '/tmp/data',
-    maxConcurrentJobs: 2,
-    minFreeDiskBytes: 1024,
-    maxExtractBytes: 1024 ** 3,
-    downloadProxy: '',
-    jellyfinUrl: '',
-    jellyfinApiKey: '',
-    rcloneRcUrl: '',
-    notifyInactiveSeconds: 300,
-    ...overrides,
+    kind: error ? 'failed' : 'completed',
+    job: { id: name, resolvedFilename: name, destinationRemote: 'gdrive:Media/Movies', error },
   };
 }
 
-describe('ClientPresenceTracker', () => {
-  it('gates activity strictly inside the configured inactivity window', () => {
-    const tracker = new ClientPresenceTracker();
-    expect(tracker.isClientRecentlyActive(300, 1_000_000)).toBe(false);
+function recorder(status = 200) {
+  const seen: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
+  const fetchFn = (async (url: string, init: RequestInit) => {
+    seen.push({
+      url,
+      headers: init.headers as Record<string, string>,
+      body: String(init.body),
+    });
+    return new Response(null, { status });
+  }) as typeof fetch;
+  return { seen, fetchFn };
+}
 
-    tracker.markActive(1_000_000);
-    expect(tracker.isClientRecentlyActive(300, 1_000_000 + 299_999)).toBe(true);
-    expect(tracker.isClientRecentlyActive(300, 1_000_000 + 300_000)).toBe(false);
-    expect(tracker.isClientRecentlyActive(0, 1_000_000 + 1_000)).toBe(false);
+describe('dispatchNotifications', () => {
+  it('sends one failed transfer to every channel', async () => {
+    const config = makeConfig('/tmp/x', ALL_CHANNELS);
+    expect(hasConfiguredNotificationChannel(config)).toBe(true);
+    const { seen, fetchFn } = recorder();
+    const result = await dispatchNotifications(config, [event('Ep.mkv', 'HTTP 503')], {
+      fetchFn,
+      lookupFn,
+    });
+
+    expect(result).toEqual({ sent: ['discord', 'ntfy', 'telegram'], errors: [] });
+    expect(JSON.parse(seen[0].body).embeds[0]).toMatchObject({
+      title: 'Transfer Failed',
+      description: 'Ep.mkv failed: HTTP 503',
+      color: 0xef4444,
+    });
+    expect(seen[1].headers).toMatchObject({ Title: 'Transfer Failed', Priority: 'high' });
+    expect(JSON.parse(seen[2].body).text).toBe('Transfer Failed\nEp.mkv failed: HTTP 503');
+  });
+
+  it('puts many transfers in one message, failures first', async () => {
+    const { seen, fetchFn } = recorder();
+    const events = Array.from({ length: 14 }, (_, i) => event(`file-${i}`));
+    events.push(event('broken.zip', 'HTTP 404'));
+    const config = makeConfig('/tmp/x', { discordWebhookUrl: DISCORD });
+    await dispatchNotifications(config, events, { fetchFn, lookupFn });
+
+    const [embed] = JSON.parse(seen[0].body).embeds;
+    expect(embed.title).toBe('Transfers: 14 finished, 1 failed');
+    const lines = embed.description.split('\n');
+    expect(lines[0]).toBe('✗ broken.zip: HTTP 404');
+    expect(lines).toHaveLength(11);
+    expect(lines[10]).toBe('and 5 more');
+  });
+
+  it('reports a refused webhook without revealing its address', async () => {
+    const { fetchFn } = recorder(404);
+    const config = makeConfig('/tmp/x', { discordWebhookUrl: DISCORD });
+    const result = await dispatchNotifications(config, [event('a')], { fetchFn, lookupFn });
+    expect(result).toEqual({ sent: [], errors: ['discord: HTTP 404'] });
+
+    const broken = (async (url: string) => {
+      throw new Error(`cannot reach ${url}`);
+    }) as typeof fetch;
+    const { errors } = await dispatchNotifications(config, [event('a')], {
+      fetchFn: broken,
+      lookupFn,
+    });
+    expect(errors).toEqual(['discord: cannot reach [REDACTED]']);
+  });
+
+  it('refuses webhooks on private addresses', async () => {
+    const config = makeConfig('/tmp/x', { discordWebhookUrl: 'http://127.0.0.1:8080/hook' });
+    const { errors } = await dispatchNotifications(config, [event('a')], { lookupFn });
+    expect(errors[0]).toMatch(/Blocked private or reserved IP/);
   });
 });
 
-describe('dispatchJobNotification', () => {
-  it('suppresses notifications while the user is recently active in the tab', async () => {
-    let fetchCalls = 0;
-    const mockFetch: typeof fetch = async () => {
-      fetchCalls += 1;
-      return new Response(null, { status: 204 });
-    };
+describe('NotificationBatcher', () => {
+  afterEach(() => vi.useRealTimers());
 
-    const presence = new ClientPresenceTracker();
-    presence.markActive(1_000_000);
-
-    const res = await dispatchJobNotification(
-      baseConfig({ discordWebhookUrl: 'https://discord.com/api/webhooks/123/secret' }),
-      {
-        kind: 'completed',
-        job: {
-          id: 'j1',
-          resolvedFilename: 'Movie.mkv',
-          destinationRemote: 'gdrive:Media/Movies',
-        },
+  it('waits for a quiet moment, but never longer than the limit', async () => {
+    vi.useFakeTimers();
+    const batches: number[] = [];
+    const batcher = new NotificationBatcher(
+      async (events) => {
+        batches.push(events.length);
+        return { sent: [], errors: [] };
       },
-      { presence, now: 1_060_000, fetchFn: mockFetch, lookupFn: PUBLIC_LOOKUP },
+      1000,
+      2500,
     );
 
-    expect(res).toEqual({ skippedReason: 'client_active', sent: [], errors: [] });
-    expect(fetchCalls).toBe(0);
+    batcher.add(event('single'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(batches).toEqual([1]);
+
+    for (let i = 0; i < 6; i += 1) {
+      batcher.add(event(`steady-${i}`));
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    expect(batches[1]).toBeGreaterThanOrEqual(5);
+  });
+});
+
+describe('alerts for quick transfers', () => {
+  let harness: QueueHarness;
+  afterEach(() => harness.close());
+
+  it('reports a download that finishes seconds after it was queued', async () => {
+    harness = await createQueueHarness();
+    const reported: string[] = [];
+    (harness.queue as unknown as { notifications: NotificationBatcher }).notifications =
+      new NotificationBatcher(async (events) => {
+        reported.push(...events.map((e) => `${e.kind} ${e.job.resolvedFilename}`));
+        return { sent: [], errors: [] };
+      }, 1);
+
+    await harness.enqueue({ urls: ['https://93.184.216.34/quick.bin'] });
+    await waitFor(() => reported.length === 1);
+    expect(reported).toEqual(['completed quick.bin']);
   });
 
-  it('dispatches Discord embed, ntfy, and Telegram messages once inactive', async () => {
-    const seen: Array<{ url: string; headers: Record<string, string>; body?: string }> = [];
-    const mockFetch: typeof fetch = async (input, init) => {
-      seen.push({
-        url: String(input),
-        headers: (init?.headers as Record<string, string>) ?? {},
-        body: typeof init?.body === 'string' ? init.body : undefined,
-      });
-      return new Response(null, { status: 200 });
-    };
-
-    const presence = new ClientPresenceTracker();
-    presence.markActive(1_000_000);
-
-    const config = baseConfig({
-      discordWebhookUrl: 'https://discord.com/api/webhooks/123/secret-hook',
-      ntfyUrl: 'https://ntfy.sh/my-private-topic',
-      telegramBotToken: '12345:bot-secret',
-      telegramChatId: '99999',
-    });
-    expect(hasConfiguredNotificationChannel(config)).toBe(true);
-
-    const res = await dispatchJobNotification(
-      config,
-      {
-        kind: 'failed',
-        job: {
-          id: 'j2',
-          resolvedFilename: 'Episode.mkv',
-          destinationRemote: 'gdrive:Media/TVShows',
-          error: 'Remote returned HTTP 503',
-          resolverName: 'Pixeldrain',
-        },
-      },
-      { presence, now: 1_305_000, fetchFn: mockFetch, lookupFn: PUBLIC_LOOKUP },
-    );
-
-    expect(res.skippedReason).toBeUndefined();
-    expect(res.sent).toEqual(['discord', 'ntfy', 'telegram']);
-    expect(res.errors).toEqual([]);
-
-    const discordBody = JSON.parse(seen[0].body!);
-    expect(discordBody.embeds[0].title).toBe('Transfer Failed');
-    expect(discordBody.embeds[0].color).toBe(0xef4444);
-    expect(discordBody.embeds[0].description).toContain('Remote returned HTTP 503');
-
-    expect(seen[1].headers.Title).toBe('Transfer Failed');
-    expect(seen[1].headers.Priority).toBe('high');
-
-    expect(JSON.parse(seen[2].body!)).toEqual({
-      chat_id: '99999',
-      text: 'Transfer Failed\nEpisode.mkv failed: Remote returned HTTP 503',
-    });
-  });
-
-  it('blocks private webhook URLs via SSRF validation without crashing', async () => {
-    const res = await dispatchJobNotification(
-      baseConfig({ discordWebhookUrl: 'http://127.0.0.1:8080/hook' }),
-      {
-        kind: 'completed',
-        job: {
-          id: 'j3',
-          resolvedFilename: 'Show.mkv',
-          destinationRemote: 'gdrive:Media/TVShows',
-        },
-      },
-      { lookupFn: PUBLIC_LOOKUP },
-    );
-
-    expect(res.sent).toEqual([]);
-    expect(res.errors[0]).toMatch(/Blocked private or reserved IP/);
+  it('sends what is still waiting before the server stops', async () => {
+    harness = await createQueueHarness();
+    let sent = 0;
+    (harness.queue as unknown as { notifications: NotificationBatcher }).notifications =
+      new NotificationBatcher(async (events) => {
+        sent += events.length;
+        return { sent: [], errors: [] };
+      }, 60_000);
+    const [job] = await harness.enqueue({ urls: ['https://93.184.216.34/quick.bin'] });
+    await harness.waitForStatus(job.id, 'completed');
+    await harness.queue.shutdown();
+    expect(sent).toBe(1);
   });
 });
