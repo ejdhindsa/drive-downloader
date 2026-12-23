@@ -200,6 +200,8 @@ function mergeExecutionHeaders(
   return merged;
 }
 
+const MAX_EXPANDED_ITEMS = 200;
+
 export class JobQueueManager extends EventEmitter {
   private readonly config: AppConfig;
   private readonly store: JobStore;
@@ -843,6 +845,59 @@ export class JobQueueManager extends EventEmitter {
     return { requestedUrl: url, items };
   }
 
+  /** Turns a folder job into one job per file: this job takes the first, the rest queue behind it. */
+  private expandFolderJob(job: Job, folderUrl: string, items: ResolvedTarget[]): void {
+    const kept = items.slice(0, MAX_EXPANDED_ITEMS);
+    if (kept.length < items.length) {
+      this.appendLog(job, `Folder has ${items.length} files; queueing the first ${kept.length}`);
+    }
+    const byUrl = new Map(kept.map((item) => [item.downloadUrl, item]));
+    const names = new Map(kept.map((item) => [item.downloadUrl, item.filename ?? '']));
+    const urls = [...byUrl.keys()];
+    const groups: MultipartGroup[] = job.autoExtract
+      ? groupMultipartUrls(urls, names)
+      : urls.map((url) => ({ urls: [url] }));
+
+    const fieldsFor = (group: MultipartGroup): Partial<Job> => ({
+      url: group.urls[0],
+      partUrls: group.urls.length > 1 ? group.urls : undefined,
+      sources: Object.fromEntries(
+        group.urls.map((url) => [url, { url: folderUrl, name: byUrl.get(url)?.filename }]),
+      ),
+      customFilename: undefined,
+      resolvedFilename:
+        group.groupName ?? (names.get(group.urls[0]) || guessNameFromUrl(group.urls[0])),
+    });
+
+    const [first, ...rest] = groups;
+    const siblings = rest.map((group): Job => {
+      const id = crypto.randomUUID();
+      const headers = this.liveHeaders.get(job.id);
+      const password = this.livePasswords.get(job.id);
+      if (headers) this.liveHeaders.set(id, headers);
+      if (password) this.livePasswords.set(id, password);
+      return {
+        ...job,
+        ...fieldsFor(group),
+        id,
+        status: 'queued',
+        phaseLabel: 'Queued',
+        progress: defaultProgress(),
+        logs: [`[${new Date().toISOString()}] Queued from folder ${folderUrl}`],
+        startedAt: undefined,
+      };
+    });
+
+    if (job.customFilename) {
+      this.appendLog(job, 'Custom filename ignored because the link is a folder');
+    }
+    Object.assign(job, fieldsFor(first));
+    this.appendLog(job, `Folder expanded into ${groups.length} transfer(s)`);
+    this.jobs.splice(this.jobs.indexOf(job), 0, ...siblings.reverse());
+    this.emit('jobs-changed', this.listJobs());
+    this.pumpQueue();
+  }
+
   private async executeDirectStream(job: Job, signal: AbortSignal): Promise<void> {
     job.status = 'resolving';
     job.phaseLabel = 'Resolving link...';
@@ -852,10 +907,7 @@ export class JobQueueManager extends EventEmitter {
     const resolved = await this.resolveJobUrl(job, job.url, signal);
     const target = resolved.items[0];
     if (resolved.items.length > 1) {
-      this.appendLog(
-        job,
-        `Resolver returned ${resolved.items.length} files; downloading first item (${target.filename || target.downloadUrl}). Use Inspect to expand multi-file links.`,
-      );
+      this.expandFolderJob(job, job.url, resolved.items);
     }
     job.resolverName = target.hoster;
     if (target.engine === 'yt-dlp') {
@@ -928,6 +980,16 @@ export class JobQueueManager extends EventEmitter {
     }
 
     const executionHeaders = this.getExecutionHeaders(job);
+    let firstResolved: Awaited<ReturnType<typeof this.resolveJobUrl>> | undefined;
+    if (!job.partUrls) {
+      job.status = 'resolving';
+      job.phaseLabel = 'Resolving link...';
+      this.emitJob(job, true);
+      firstResolved = await this.resolveJobUrl(job, job.url, signal);
+      if (firstResolved.items.length > 1) {
+        this.expandFolderJob(job, job.url, firstResolved.items);
+      }
+    }
     const urlsToDownload = job.partUrls && job.partUrls.length > 1 ? job.partUrls : [job.url];
     const isMultiPart = urlsToDownload.length > 1;
 
@@ -942,14 +1004,11 @@ export class JobQueueManager extends EventEmitter {
         : 'Resolving link...';
       this.emitJob(job, true);
 
-      const resolved = await this.resolveJobUrl(job, urlsToDownload[i], signal);
+      const resolved =
+        !isMultiPart && firstResolved
+          ? firstResolved
+          : await this.resolveJobUrl(job, urlsToDownload[i], signal);
       const target = resolved.items[0];
-      if (resolved.items.length > 1) {
-        this.appendLog(
-          job,
-          `Resolver returned ${resolved.items.length} files; downloading first item (${target.filename || target.downloadUrl}). Use Inspect to expand multi-file links.`,
-        );
-      }
       job.resolverName = target.hoster;
       if (!isMultiPart && !job.customFilename && target.filename) {
         job.resolvedFilename = target.filename;

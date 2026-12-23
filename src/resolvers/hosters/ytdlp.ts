@@ -4,6 +4,7 @@ import {
   inspectWithYtDlp,
   isAudioPlatformUrl,
   isYtDlpPlatformUrl,
+  isYtDlpPlaylistUrl,
 } from '../../services/ytdlp';
 import type { ResolverContext, ResolverOutput, UrlResolver } from '../types';
 
@@ -32,7 +33,7 @@ export function createYtDlpResolver(deps: YtDlpResolverDeps = {}): UrlResolver {
         );
       }
 
-      if (ctx.inspectOnly) {
+      if (ctx.inspectOnly || isYtDlpPlaylistUrl(url)) {
         return inspect(url, {
           signal: ctx.signal,
           proxyUrl: ctx.proxyUrl,

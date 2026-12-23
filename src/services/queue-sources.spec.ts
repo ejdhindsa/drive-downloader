@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { UrlResolver } from '../resolvers/types';
-import { type QueueHarness, createQueueHarness } from '../testing/harness';
+import { type QueueHarness, createQueueHarness, waitFor } from '../testing/harness';
 
 const FOLDER = 'https://93.184.216.34/folder/abc';
 const FILE_A = 'https://93.184.216.35/files/a.bin';
@@ -36,6 +36,47 @@ describe('files picked from a hoster folder', () => {
     expect(log).toContain('--header=Cookie: accountToken=guest');
     expect(log).toContain(FILE_B);
     expect(log).not.toContain(FILE_A);
+  });
+
+  it('expands a folder link into one transfer per file, in order', async () => {
+    harness = await createQueueHarness({ resolvers: [folderResolver] });
+    const [job] = await harness.enqueue({ urls: [FOLDER], customFilename: 'ignored.bin' });
+
+    await harness.waitForStatus(job.id, 'completed');
+    await waitFor(() => harness.queue.listJobs().every((j) => j.status === 'completed'));
+
+    const jobs = harness.queue.listJobs().reverse();
+    expect(jobs.map((j) => j.resolvedFilename)).toEqual(['a.bin', 'b.bin']);
+    expect(jobs[0].id).toBe(job.id);
+    const log = await harness.log('aria2c');
+    expect(log.trim().split('\n')).toHaveLength(2);
+    expect(log.indexOf(FILE_A)).toBeLessThan(log.indexOf(FILE_B));
+  });
+
+  it('keeps archive parts from a folder together as one transfer', async () => {
+    const parts = ['x.part2.rar', 'x.part1.rar', 'notes.txt'];
+    harness = await createQueueHarness({
+      resolvers: [
+        {
+          ...folderResolver,
+          resolve: async () => ({
+            items: parts.map((filename, i) => ({
+              downloadUrl: `https://93.184.216.35/dl/${i}`,
+              filename,
+              hoster: 'Folder Host',
+            })),
+          }),
+        },
+      ],
+    });
+    await harness.enqueue({ urls: [FOLDER], autoExtract: true });
+    await waitFor(() => harness.queue.listJobs().length === 2);
+
+    const archive = harness.queue.listJobs().find((j) => j.partUrls);
+    expect(archive?.partUrls).toEqual([
+      'https://93.184.216.35/dl/1',
+      'https://93.184.216.35/dl/0',
+    ]);
   });
 
   it('fails clearly when the picked file has left the folder', async () => {
