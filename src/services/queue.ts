@@ -315,6 +315,7 @@ export class JobQueueManager extends EventEmitter {
     await verifyWritableDirectory(this.config.stagingDir, 'STAGING_DIR');
     this.jobs = (await this.store.init()).map(redactJobForOutput);
     this.history = new TransferHistory(this.config.dataDir);
+    this.history.backfill(this.jobs);
     for (const job of this.jobs) {
       if (isActiveOrQueuedStatus(job.status)) await this.recoverInterruptedJob(job);
     }

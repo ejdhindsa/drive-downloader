@@ -41,6 +41,15 @@ export class TransferHistory {
       );
   }
 
+  /** Counts finished jobs from before this table existed. */
+  backfill(jobs: Job[]): void {
+    const known = this.db?.prepare('SELECT 1 FROM transfers WHERE id = ?');
+    for (const job of jobs) {
+      if (job.status !== 'completed' || known?.get(job.id)) continue;
+      this.record({ ...job, sizeBytes: job.sizeBytes ?? job.progress.bytesTotal });
+    }
+  }
+
   /** `source_url` catches a folder link that was queued before and expanded into its files. */
   findCompleted(rawUrl: string): DuplicateMatch | undefined {
     const url = withoutHash(rawUrl);

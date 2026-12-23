@@ -359,6 +359,26 @@ describe('opening the upload in Drive', () => {
   });
 });
 
+describe('transfers finished before the upgrade', () => {
+  it('count towards stats and duplicates after importing jobs.json', async () => {
+    harness = await createQueueHarness();
+    const [job] = await harness.enqueue({ urls: [URL_A] });
+    const done = await harness.waitForStatus(job.id, 'completed');
+    await harness.queue.shutdown();
+
+    const { sizeBytes: _size, downloadMs: _ms, ...legacy } = done;
+    const { dataDir } = harness.config;
+    await fs.rm(dataDir, { recursive: true });
+    await fs.mkdir(dataDir);
+    const progress = { ...legacy.progress, bytesTotal: 500 };
+    await fs.writeFile(path.join(dataDir, 'jobs.json'), JSON.stringify([{ ...legacy, progress }]));
+
+    await harness.restart();
+    expect(harness.queue.getLifetimeStats()).toMatchObject({ transfers: 1, bytes: 500 });
+    await expect(harness.enqueue({ urls: [URL_A] })).rejects.toThrow(/already downloaded/);
+  });
+});
+
 describe('the step a job stopped at', () => {
   it('records a download failure and an upload failure separately', async () => {
     harness = await createQueueHarness();
