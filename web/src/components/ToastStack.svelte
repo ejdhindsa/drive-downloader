@@ -114,4 +114,13 @@
   .dismiss:hover {
     opacity: 1;
   }
+
+  @media (max-width: 40rem) {
+    .toast-stack {
+      right: var(--uw-space-3);
+      bottom: calc(4.75rem + env(safe-area-inset-bottom));
+      left: var(--uw-space-3);
+      max-width: none;
+    }
+  }
 </style>

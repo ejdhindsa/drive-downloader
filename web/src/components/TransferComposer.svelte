@@ -27,6 +27,8 @@
   import PresetBar from './PresetBar.svelte';
   import YtDlpOptions from './YtDlpOptions.svelte';
 
+  let { onQueued }: { onQueued?: () => void } = $props();
+
   const ADVANCED_STORAGE_KEY = 'drive-downloader:composer-advanced';
 
   function readInitialAdvanced(): boolean {
@@ -394,6 +396,7 @@
     submitting = true;
     try {
       const jobs = await enqueueJobs(payload);
+      onQueued?.();
       pickerOpen = false;
       duplicatePrompt = null;
       rawUrls = '';
@@ -969,6 +972,11 @@
 />
 
 <style>
+  .start-row input {
+    width: auto;
+    flex: 1 1 13rem;
+  }
+
   .start-row {
     display: flex;
     flex-wrap: wrap;
@@ -1105,7 +1113,7 @@
     gap: var(--uw-space-2);
     padding: var(--uw-space-2) var(--uw-space-3);
     border-bottom: 1px solid var(--uw-border-subtle);
-    background: color-mix(in oklch, var(--uw-bg-surface) 55%, var(--uw-bg-subtle));
+    background: color-mix(in srgb, var(--uw-bg-surface) 55%, var(--uw-bg-subtle));
   }
 
   .well-actions {
@@ -1415,6 +1423,7 @@
   }
 
   input[type='text'],
+  input[type='datetime-local'],
   input[type='password'] {
     width: 100%;
     background: var(--uw-bg-subtle);
@@ -1430,6 +1439,7 @@
   }
 
   input[type='text']:focus,
+  input[type='datetime-local']:focus,
   input[type='password']:focus {
     outline: none;
     border-color: var(--uw-focus-ring);
@@ -1818,5 +1828,31 @@
     border: 2px solid currentColor;
     border-top-color: transparent;
     animation: spin 0.7s linear infinite;
+  }
+
+  @media (max-width: 40rem) {
+    .composer-card {
+      padding: var(--uw-space-4) var(--uw-space-3);
+    }
+
+    .mini-btn,
+    .summary-chip,
+    .policy-btn {
+      min-height: 2.5rem;
+    }
+
+    .form-footer {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .submit-btn {
+      min-height: 3rem;
+      justify-content: center;
+    }
+
+    .queue-meta {
+      display: none;
+    }
   }
 </style>
