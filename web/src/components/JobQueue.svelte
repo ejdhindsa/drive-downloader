@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { cancelAllActive, clearFinishedJobs, retryAllFailed } from '../api/client';
+  import { cancelAllActive, clearFinishedJobs, restoreJobs, retryAllFailed } from '../api/client';
   import { toasts } from '../stores/toasts.svelte';
   import { transferStore } from '../stores/transferStore.svelte';
   import JobCard from './JobCard.svelte';
@@ -52,8 +52,11 @@
     busyBulk = 'clear';
     try {
       const removed = await clearFinishedJobs();
-      if (removed > 0) {
-        toasts.push('info', `Cleared ${removed} finished transfer(s).`);
+      if (removed.length > 0) {
+        toasts.push('info', `Cleared ${removed.length} finished transfer(s).`, {
+          label: 'Undo',
+          run: () => restoreJobs(removed),
+        });
       }
     } catch (err) {
       toasts.push('danger', err instanceof Error ? err.message : 'Failed to clear finished jobs');

@@ -229,6 +229,7 @@ const JOB_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const LOST_CREDENTIALS_MESSAGE =
   'This job used a login header or archive password, which are never saved to disk. Queue the link again.';
 
+const TRASH_TTL_MS = 60_000;
 const MAX_SCHEDULE_DAYS = 30;
 
 function sanitizeStartAt(raw: string | undefined): string | undefined {
@@ -269,6 +270,7 @@ export class JobQueueManager extends EventEmitter {
   private readonly uploadPhaseIds = new Set<string>();
   private readonly uploadWaiters: Array<() => void> = [];
   private uploadsRunning = 0;
+  private readonly trash = new Map<string, Job>();
   private mediaLookup: MediaLookup | undefined;
   private wakeTimer: NodeJS.Timeout | undefined;
   private prioritySeq = 1;
@@ -767,28 +769,45 @@ export class JobQueueManager extends EventEmitter {
     if (this.activeControllers.has(id) || job.status === 'queued' || job.status === 'paused') {
       throw new Error('Cancel the active, paused, or queued job before deleting it');
     }
-    this.jobs = this.jobs.filter((j) => j.id !== id);
-    this.liveHeaders.delete(id);
-    this.livePasswords.delete(id);
-    await this.removeJobStagingDirs(id);
+    await this.moveToTrash([job]);
+  }
+
+  /** Removed jobs stay restorable for a minute, which is what the Undo button uses. */
+  private async moveToTrash(removed: Job[]): Promise<void> {
+    const ids = new Set(removed.map((job) => job.id));
+    this.jobs = this.jobs.filter((job) => !ids.has(job.id));
+    for (const job of removed) {
+      this.trash.set(job.id, job);
+      const timer = setTimeout(() => {
+        this.trash.delete(job.id);
+        if (this.jobs.some((j) => j.id === job.id)) return;
+        this.liveHeaders.delete(job.id);
+        this.livePasswords.delete(job.id);
+      }, TRASH_TTL_MS);
+      timer.unref();
+    }
+    await Promise.all(removed.map((job) => this.removeJobStagingDirs(job.id)));
     await this.store.save(this.jobs);
     this.emit('jobs-changed', this.listJobs());
   }
 
-  async clearFinished(): Promise<number> {
+  async restoreJobs(ids: string[]): Promise<number> {
+    const restored = ids.flatMap((id) => this.trash.get(id) ?? []);
+    if (restored.length === 0) return 0;
+    for (const job of restored) this.trash.delete(job.id);
+    this.jobs = trimJobHistory(
+      [...this.jobs, ...restored].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    );
+    await this.store.save(this.jobs);
+    this.emit('jobs-changed', this.listJobs());
+    return restored.length;
+  }
+
+  async clearFinished(): Promise<string[]> {
     const keepJob = (j: Job) => isUnfinishedStatus(j.status) || this.activeControllers.has(j.id);
     const removedJobs = this.jobs.filter((j) => !keepJob(j));
-    if (removedJobs.length > 0) {
-      this.jobs = this.jobs.filter(keepJob);
-      for (const removed of removedJobs) {
-        this.liveHeaders.delete(removed.id);
-        this.livePasswords.delete(removed.id);
-      }
-      await Promise.all(removedJobs.map((j) => this.removeJobStagingDirs(j.id)));
-      await this.store.save(this.jobs);
-      this.emit('jobs-changed', this.listJobs());
-    }
-    return removedJobs.length;
+    if (removedJobs.length > 0) await this.moveToTrash(removedJobs);
+    return removedJobs.map((job) => job.id);
   }
 
   async shutdown(): Promise<void> {

@@ -346,7 +346,11 @@
   let folderBrowserKey = $state(0);
 
   function applyPreset({ path, options }: DestinationPreset) {
-    localStorage.setItem(LAST_PATH_KEY, path);
+    try {
+      localStorage.setItem(LAST_PATH_KEY, path);
+    } catch {
+      // Private browsing may block storage; the preset still applies to this transfer.
+    }
     selectedPath = path;
     newSubfolder = '';
     mode = options.mode ?? 'staged';
