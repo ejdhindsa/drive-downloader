@@ -3,6 +3,7 @@
   import { toasts } from '../stores/toasts.svelte';
   import { transferStore } from '../stores/transferStore.svelte';
   import { formatDayTime, formatRoughDuration } from '../utils/format';
+  import DeviceUploadList from './DeviceUploadList.svelte';
   import HoldControls from './HoldControls.svelte';
   import JobCard from './JobCard.svelte';
 
@@ -148,6 +149,8 @@
 
     <HoldControls />
   </div>
+
+  <DeviceUploadList />
 
   <div class="toolbar">
     <div class="filter-bar">

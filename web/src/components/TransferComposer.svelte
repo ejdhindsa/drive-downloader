@@ -13,6 +13,7 @@
     YtDlpFormat,
     YtDlpOptions as YtDlpOptionValues,
   } from '../api/types';
+  import { deviceUploads } from '../stores/deviceUploads.svelte';
   import { LAST_PATH_KEY } from '../stores/lastPath';
   import { toasts } from '../stores/toasts.svelte';
   import { transferStore } from '../stores/transferStore.svelte';
@@ -43,6 +44,8 @@
   let showAdvanced = $state(readInitialAdvanced());
   let rawUrls = $state('');
   let dragging = $state(false);
+  let deviceFiles = $state<File[]>([]);
+  let fileInput = $state<HTMLInputElement | null>(null);
   let selectedPath = $state('');
   let topFolders = $state<string[]>([]);
   let newSubfolder = $state('');
@@ -281,16 +284,13 @@
     event.preventDefault();
     dragging = false;
 
-    const file = event.dataTransfer?.files?.[0];
-    if (file) {
-      if (file.size > 512 * 1024) {
-        toasts.push('danger', 'Dropped file is too large (max 512 KB text list).');
-        return;
-      }
-      const text = await file.text();
-      const extracted = extractUrlsFromText(text);
+    const dropped = [...(event.dataTransfer?.files ?? [])];
+    if (dropped.length > 0) {
+      const [file] = dropped;
+      const mayListLinks = dropped.length === 1 && /\.txt$/i.test(file.name) && file.size <= 512 * 1024;
+      const extracted = mayListLinks ? extractUrlsFromText(await file.text()) : [];
       if (extracted.length === 0) {
-        toasts.push('info', 'No http(s) URLs found in dropped file.');
+        addDeviceFiles(dropped);
         return;
       }
       rawUrls = Array.from(new Set([...parsedUrls, ...extracted])).join('\n');
@@ -304,6 +304,16 @@
       const next = extracted.length > 0 ? extracted : [droppedText];
       rawUrls = Array.from(new Set([...parsedUrls, ...next])).join('\n');
     }
+  }
+
+  function addDeviceFiles(files: File[]) {
+    const known = new Set(deviceFiles.map((file) => file.name));
+    const empty = files.filter((file) => file.size === 0);
+    deviceFiles = [
+      ...deviceFiles,
+      ...files.filter((file) => file.size > 0 && !known.has(file.name)),
+    ];
+    if (empty.length > 0) toasts.push('info', `Skipped empty: ${empty.map((f) => f.name).join(', ')}`);
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -507,9 +517,22 @@
 
   async function handleSubmit(event?: SubmitEvent) {
     event?.preventDefault();
-    if (parsedUrls.length === 0) {
-      toasts.push('danger', 'Paste at least one http:// or https:// URL.');
+    if (parsedUrls.length === 0 && deviceFiles.length === 0) {
+      toasts.push('danger', 'Paste a link, or choose files to send.');
       return;
+    }
+    if (deviceFiles.length > 0) {
+      if (!topFolder) {
+        toasts.push('danger', 'Choose a destination folder first.');
+        return;
+      }
+      const { urls: _urls, startAt: _startAt, headers: _headers, ...options } = basePayload([]);
+      deviceUploads.send(deviceFiles, options);
+      deviceFiles = [];
+      if (parsedUrls.length === 0) {
+        onQueued?.();
+        return;
+      }
     }
     await queueTransfers({
       ...basePayload(parsedUrls),
@@ -538,7 +561,7 @@
   <div class="card-head">
     <div>
       <h2>New Transfer</h2>
-      <p class="card-sub">Drop links or a `.txt` list, pick a target, and ship</p>
+      <p class="card-sub">Drop links or files, pick a target, and ship</p>
     </div>
 
     <div class="mode-switch">
@@ -575,6 +598,18 @@
                 : `${parsedUrls.length} URLs`}
           </span>
           <button type="button" class="mini-btn" onclick={handlePasteClipboard}>Paste</button>
+          <button type="button" class="mini-btn" onclick={() => fileInput?.click()}>Files</button>
+          <input
+            bind:this={fileInput}
+            type="file"
+            multiple
+            hidden
+            aria-label="Files from this device"
+            onchange={(event) => {
+              addDeviceFiles([...(event.currentTarget.files ?? [])]);
+              event.currentTarget.value = '';
+            }}
+          />
           {#if parsedUrls.length > 0}
             <button
               type="button"
@@ -615,12 +650,31 @@
         onkeydown={handleKeydown}
         placeholder="Paste URLs (one per line) or a DevTools 'Copy as cURL' command"
         rows="4"
-        required
+        required={deviceFiles.length === 0}
       ></textarea>
+
+      {#if deviceFiles.length > 0}
+        <ul class="device-files" aria-label="Files to send from this device">
+          {#each deviceFiles as file (file.name)}
+            <li>
+              <span>{file.name}</span>
+              <span class="mono">{formatBytes(file.size)}</span>
+              <button
+                type="button"
+                class="mini-btn"
+                aria-label={`Remove ${file.name}`}
+                onclick={() => (deviceFiles = deviceFiles.filter((other) => other !== file))}
+              >
+                Remove
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
 
       {#if dragging}
         <div class="drop-overlay">
-          <span>Drop URLs or a `.txt` link list</span>
+          <span>Drop links, a `.txt` link list, or files to send</span>
         </div>
       {/if}
     </div>
@@ -966,6 +1020,8 @@
         {#if submitting}
           <span class="btn-spinner"></span>
           <span>Queueing...</span>
+        {:else if deviceFiles.length > 0 && parsedUrls.length === 0}
+          <span>Send {deviceFiles.length} {deviceFiles.length === 1 ? 'File' : 'Files'}</span>
         {:else if isBatch}
           <span>Queue {parsedUrls.length} Downloads</span>
         {:else}
@@ -995,6 +1051,27 @@
 />
 
 <style>
+  .device-files {
+    display: grid;
+    gap: var(--uw-space-1);
+    margin: 0;
+    padding: var(--uw-space-2) var(--uw-space-3);
+    list-style: none;
+    border-top: 1px solid var(--uw-border-subtle);
+    font-size: var(--uw-font-size-xs);
+  }
+
+  .device-files li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--uw-space-2);
+  }
+
+  .device-files li > :first-child {
+    overflow-wrap: anywhere;
+  }
+
   .start-row input {
     width: auto;
     flex: 1 1 13rem;
