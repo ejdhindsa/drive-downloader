@@ -140,6 +140,8 @@ export interface CreateJobsPayload {
   conflictPolicy?: ConflictPolicy;
   ytDlpFormat?: YtDlpFormat;
   autoExtract: boolean;
+  /** ISO time to start at. Omit to start as soon as a slot is free. */
+  startAt?: string;
   archivePassword?: string;
   autoRefreshJellyfin: boolean;
   headers?: CustomHeader[];

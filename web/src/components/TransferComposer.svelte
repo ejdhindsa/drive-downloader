@@ -41,6 +41,7 @@
   let archivePassword = $state('');
   let autoRefreshJellyfin = $state(true);
   let headers = $state<CustomHeader[]>([]);
+  let startAt = $state('');
   let submitting = $state(false);
   let inspecting = $state(false);
   let inspectResult = $state<InspectResponse | null>(null);
@@ -179,6 +180,13 @@
     const fileSuffix = !isBatch && customFilename.trim() ? `/${customFilename.trim()}` : '/';
     return `${base}${fileSuffix}`;
   });
+
+  function tonight(): string {
+    const date = new Date();
+    if (date.getHours() >= 2) date.setDate(date.getDate() + 1);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T02:00`;
+  }
 
   function applySuggestion() {
     if (!suggestion) return;
@@ -342,6 +350,7 @@
         archivePassword: !isDirect && autoExtract && archivePassword ? archivePassword : undefined,
         autoRefreshJellyfin: transferStore.hasMediaRefresh ? autoRefreshJellyfin : false,
         headers: activeHeaders,
+        startAt: startAt ? new Date(startAt).toISOString() : undefined,
       });
 
       pickerOpen = false;
@@ -435,6 +444,7 @@
         archivePassword: !isDirect && autoExtract && archivePassword ? archivePassword : undefined,
         autoRefreshJellyfin: transferStore.hasMediaRefresh ? autoRefreshJellyfin : false,
         headers: activeHeaders,
+        startAt: startAt ? new Date(startAt).toISOString() : undefined,
       });
 
       rawUrls = '';
@@ -705,6 +715,11 @@
             Conflict: {conflictPolicy}
           </button>
         {/if}
+        {#if startAt}
+          <button type="button" class="summary-chip accent" onclick={() => (showAdvanced = true)}>
+            Starts {new Date(startAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+          </button>
+        {/if}
         {#if archivePassword}
           <button type="button" class="summary-chip accent" onclick={() => (showAdvanced = true)}>
             Password set
@@ -741,6 +756,21 @@
                 disabled={isBatch}
                 placeholder={isBatch ? 'Disabled for batches' : 'Auto-detect from URL'}
               />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="start-at">Start At</label>
+            <div class="start-row">
+              <input id="start-at" type="datetime-local" bind:value={startAt} />
+              <button type="button" class="mini-btn" onclick={() => (startAt = tonight())}>
+                Tonight 2 AM
+              </button>
+              {#if startAt}
+                <button type="button" class="mini-btn" onclick={() => (startAt = '')}>
+                  As soon as possible
+                </button>
+              {/if}
             </div>
           </div>
 
@@ -887,6 +917,13 @@
 />
 
 <style>
+  .start-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--uw-space-2);
+  }
+
   .composer-card {
     position: relative;
     overflow: hidden;

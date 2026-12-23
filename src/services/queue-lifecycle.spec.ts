@@ -206,6 +206,34 @@ describe('automatic retries', () => {
   });
 });
 
+describe('scheduled start', () => {
+  it('holds the job until its start time without blocking others', async () => {
+    harness = await createQueueHarness();
+    const [later] = await harness.enqueue({
+      urls: [URL_A],
+      startAt: new Date(Date.now() + 300).toISOString(),
+    });
+    const [now] = await harness.enqueue({ urls: ['https://93.184.216.34/now.bin'] });
+
+    await harness.waitForStatus(now.id, 'completed');
+    expect(harness.queue.getJob(later.id)).toMatchObject({
+      status: 'queued',
+      phaseLabel: 'Scheduled',
+    });
+    await harness.waitForStatus(later.id, 'completed');
+  });
+
+  it('starts at once for a past time and rejects bad ones', async () => {
+    harness = await createQueueHarness();
+    const [job] = await harness.enqueue({ urls: [URL_A], startAt: '2020-01-01T00:00:00Z' });
+    await harness.waitForStatus(job.id, 'completed');
+    await expect(harness.enqueue({ urls: [URL_A], startAt: 'soon' })).rejects.toThrow(/valid date/);
+    await expect(
+      harness.enqueue({ urls: [URL_A], startAt: '2999-01-01T00:00:00Z' }),
+    ).rejects.toThrow(/within 30 days/);
+  });
+});
+
 describe('the step a job stopped at', () => {
   it('records a download failure and an upload failure separately', async () => {
     harness = await createQueueHarness();
