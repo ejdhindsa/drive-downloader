@@ -4,6 +4,7 @@
   import { transferStore } from '../stores/transferStore.svelte';
   import BookmarkletModal from './BookmarkletModal.svelte';
   import SettingsModal from './SettingsModal.svelte';
+  import StatsModal from './StatsModal.svelte';
   import TelemetryBar from './TelemetryBar.svelte';
 
   const STORAGE_KEY = 'drive-downloader:telemetry-open';
@@ -20,6 +21,7 @@
   let refreshing = $state(false);
   let bookmarkletOpen = $state(false);
   let settingsOpen = $state(false);
+  let statsOpen = $state(false);
 
   $effect(() => {
     transferStore.setTelemetryOpen(telemetryOpen);
@@ -164,6 +166,8 @@
         </button>
       {/if}
 
+      <button type="button" class="action-btn" onclick={() => (statsOpen = true)}>Stats</button>
+
       <button type="button" class="action-btn" onclick={() => (settingsOpen = true)}>
         Settings
       </button>
@@ -173,6 +177,7 @@
   <TelemetryBar open={telemetryOpen} />
 </header>
 
+<StatsModal open={statsOpen} onClose={() => (statsOpen = false)} />
 <SettingsModal open={settingsOpen} onClose={() => (settingsOpen = false)} />
 <BookmarkletModal open={bookmarkletOpen} onClose={() => (bookmarkletOpen = false)} />
 

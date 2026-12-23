@@ -19,6 +19,7 @@ import type {
   Job,
   JobProgress,
   JobSource,
+  LifetimeStats,
   ResolvedTarget,
 } from '../types';
 import { parseChecksum, verifyChecksum } from '../utils/checksum';
@@ -300,6 +301,10 @@ export class JobQueueManager extends EventEmitter {
 
   getResolverRegistry(): ResolverRegistry {
     return this.resolverRegistry;
+  }
+
+  getLifetimeStats(): LifetimeStats | undefined {
+    return this.history?.lifetime();
   }
 
   getPresenceTracker(): ClientPresenceTracker {
