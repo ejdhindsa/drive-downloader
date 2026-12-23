@@ -9,6 +9,7 @@
   import ToggleRow from './ToggleRow.svelte';
   import ApiTokenSettings from './settings/ApiTokenSettings.svelte';
   import HealthSettings from './settings/HealthSettings.svelte';
+  import IphoneSettings from './settings/IphoneSettings.svelte';
   import YtDlpSettings from './settings/YtDlpSettings.svelte';
 
   interface Props {
@@ -87,4 +88,5 @@
   <HealthSettings />
   <YtDlpSettings />
   <ApiTokenSettings />
+  <IphoneSettings />
 </Modal>
