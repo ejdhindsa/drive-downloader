@@ -209,6 +209,8 @@ function mergeExecutionHeaders(
 
 const MAX_EXPANDED_ITEMS = 200;
 
+const JOB_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
 const LOST_CREDENTIALS_MESSAGE =
   'This job used a login header or archive password, which are never saved to disk. Queue the link again.';
 
@@ -255,8 +257,30 @@ export class JobQueueManager extends EventEmitter {
     for (const job of this.jobs) {
       if (isActiveOrQueuedStatus(job.status)) await this.recoverInterruptedJob(job);
     }
+    await this.removeOrphanedStaging();
     await this.store.save(this.jobs);
     this.pumpQueue();
+  }
+
+  /** Only touches folders named like a job id, in case STAGING_DIR is shared with something else. */
+  private async removeOrphanedStaging(): Promise<void> {
+    const activeRuns = new Map(this.jobs.map((job) => [job.id, job.stagingRun]));
+    const entries = await fs.readdir(this.config.stagingDir, { withFileTypes: true });
+    let removed = 0;
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !JOB_ID_PATTERN.test(entry.name)) continue;
+      const jobDir = path.join(this.config.stagingDir, entry.name);
+      const activeRun = activeRuns.get(entry.name);
+      const runs = activeRun ? await fs.readdir(jobDir) : [];
+      const stale = activeRun
+        ? runs.filter((run) => run !== activeRun).map((run) => path.join(jobDir, run))
+        : [jobDir];
+      for (const dir of stale) {
+        await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+        removed += 1;
+      }
+    }
+    if (removed > 0) console.info(`Removed ${removed} orphaned staging folder(s)`);
   }
 
   private async recoverInterruptedJob(job: Job): Promise<void> {

@@ -61,6 +61,27 @@ describe('restarting the server', () => {
     expect(await fs.readdir(path.join(harness.stubDir, 'drive'))).toEqual(['a.bin']);
   });
 
+  it('removes staging folders no job owns and leaves everything else alone', async () => {
+    harness = await createQueueHarness();
+    const id = await interruptDownload();
+    const run = harness.queue.getJob(id)!.stagingRun!;
+    const staging = harness.config.stagingDir;
+    const orphan = '11111111-2222-3333-4444-555555555555';
+    await fs.mkdir(path.join(staging, orphan, 'old'), { recursive: true });
+    await fs.mkdir(path.join(staging, id, 'stale-run'), { recursive: true });
+    await fs.mkdir(path.join(staging, 'someone-elses-files'));
+
+    const hold = new Promise<void>(() => {});
+    const { JobQueueManager } = await import('./queue');
+    const { JobStore } = await import('./store');
+    const queue = new JobQueueManager(harness.config, new JobStore(harness.config.dataDir));
+    (queue as unknown as { runJob: () => Promise<void> }).runJob = () => hold;
+    await queue.init();
+
+    expect((await fs.readdir(staging)).sort()).toEqual([id, 'someone-elses-files'].sort());
+    expect(await fs.readdir(path.join(staging, id))).toEqual([run]);
+  });
+
   it('fails jobs whose credentials were only in memory', async () => {
     harness = await createQueueHarness();
     const internals = harness.queue as unknown as { runAria2c: () => Promise<void> };
