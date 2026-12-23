@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { directResolver, parseContentDispositionFilename, parseContentSize } from './direct';
-import { createResolverRegistry } from './registry';
+import { type PageVideoFinder, ResolverRegistry, createResolverRegistry } from './registry';
 import type { UrlResolver } from './types';
 
 const PUBLIC_LOOKUP = async () => [{ address: '93.184.216.34' }];
@@ -273,5 +273,44 @@ describe('ResolverRegistry', () => {
     });
     expect(directResolve.resolverId).toBe('direct');
     expect(directResolve.items[0].category).toBe('other');
+  });
+});
+
+describe('videos on pages no resolver knows', () => {
+  const page = 'https://news.example.com/story.html';
+  const fetchFn = (async () =>
+    new Response('<a href="/files/report.pdf">Report</a>', {
+      headers: { 'content-type': 'text/html' },
+    })) as typeof fetch;
+  const video = { downloadUrl: page, filename: 'Clip.mp4', hoster: 'News', engine: 'yt-dlp' as const };
+  const resolve = (find: PageVideoFinder, inspectOnly = false, url = page) =>
+    new ResolverRegistry([], find).resolveUrl(url, {
+      headers: [],
+      signal: new AbortController().signal,
+      inspectOnly,
+      fetchFn,
+      lookupFn: PUBLIC_LOOKUP,
+    });
+
+  it('downloads the video instead of the page, and lists it before links when inspecting', async () => {
+    const find = async () => ({ items: [video] });
+    expect((await resolve(find)).items).toEqual([video]);
+    const names = (await resolve(find, true)).items.map((item) => item.filename);
+    expect(names).toEqual(['Clip.mp4', 'report.pdf']);
+  });
+
+  it('falls back to the page when yt-dlp does not know it, but passes on real reasons', async () => {
+    const fail = (message: string) => async () => {
+      throw new Error(message);
+    };
+    const plain = await resolve(fail(`Unsupported URL: ${page}`));
+    expect(plain.items[0]).toMatchObject({ hoster: 'Direct', mimeType: 'text/html' });
+    await expect(resolve(fail('This post is private. Login required'))).rejects.toThrow(/private/);
+  });
+
+  it('looks at pages whose address ends like a file, as wikis have', async () => {
+    const wiki = 'https://wiki.example.com/File:Fox.webm';
+    const find = async (asked: URL) => ({ items: [{ ...video, downloadUrl: asked.toString() }] });
+    expect((await resolve(find, false, wiki)).items[0]).toMatchObject({ downloadUrl: wiki, engine: 'yt-dlp' });
   });
 });

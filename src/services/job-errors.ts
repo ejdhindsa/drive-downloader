@@ -114,6 +114,13 @@ const RULES: ErrorRule[] = [
     retryable: false,
   },
   {
+    code: 'no-video',
+    pattern: /no (?:video|media)[^.]{0,30}found|there(?:'s| is) no video/i,
+    title: 'There is no video on this page',
+    hint: 'Open the page to check, then copy the link of the video itself.',
+    retryable: false,
+  },
+  {
     code: 'busy',
     pattern: /HTTP(?: Error)? 429|status=429|too many requests|cooldown|rate ?limit/i,
     title: 'The site asked us to slow down',
