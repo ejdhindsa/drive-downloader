@@ -235,7 +235,7 @@ export function pickNonCollidingName(filename: string, existingNames: Set<string
   return `${stem} (${counter})${ext}`;
 }
 
-async function listRemoteFileNames(config: AppConfig, remoteDir: string): Promise<Set<string>> {
+export async function listRemoteFileNames(config: AppConfig, remoteDir: string): Promise<Set<string>> {
   try {
     const { stdout } = await execFileAsync(
       'rclone',

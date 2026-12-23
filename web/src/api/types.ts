@@ -128,6 +128,14 @@ export interface CreateFolderResponse {
   remoteTarget: string;
 }
 
+export interface DuplicateMatch {
+  url: string;
+  state: 'active' | 'completed';
+  filename: string;
+  destination: string;
+  finishedAt?: string;
+}
+
 export interface CreateJobsPayload {
   urls: string[];
   folder: string;
@@ -143,6 +151,7 @@ export interface CreateJobsPayload {
   /** ISO time to start at. Omit to start as soon as a slot is free. */
   startAt?: string;
   checksum?: string;
+  allowDuplicates?: boolean;
   archivePassword?: string;
   autoRefreshJellyfin: boolean;
   headers?: CustomHeader[];
