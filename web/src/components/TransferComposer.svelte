@@ -402,6 +402,7 @@
       rawUrls = '';
       customFilename = '';
       checksum = '';
+      startAt = '';
       archivePassword = '';
       inspectResult = null;
       toasts.push(
