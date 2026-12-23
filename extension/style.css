@@ -1,0 +1,109 @@
+:root {
+  color-scheme: dark;
+  --bg: #1e1f22;
+  --surface: #2b2d30;
+  --raised: #393d3f;
+  --border: #33363d;
+  --text: #c2d1e0;
+  --muted: #9399b2;
+  --accent: #a5d0f8;
+  --good: #a2e4d2;
+  --bad: #e19b9b;
+  --orange: #cc7832;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 16px;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 'Ubuntu Mono', ui-monospace, monospace;
+}
+
+body.popup {
+  width: 340px;
+}
+
+main {
+  display: grid;
+  gap: 12px;
+  max-width: 34rem;
+}
+
+h1 {
+  margin: 0;
+  font-size: 16px;
+}
+
+p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+input,
+select,
+textarea,
+button {
+  width: 100%;
+  padding: 8px 10px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+}
+
+textarea {
+  resize: vertical;
+}
+
+button {
+  cursor: pointer;
+  background: var(--raised);
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+button[aria-pressed='true'] {
+  border-color: var(--orange);
+  color: var(--orange);
+}
+
+button:disabled {
+  opacity: 0.55;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+[role='status'] {
+  min-height: 1.2em;
+  overflow-wrap: anywhere;
+}
+
+[data-tone='good'] {
+  color: var(--good);
+}
+
+[data-tone='bad'] {
+  color: var(--bad);
+}

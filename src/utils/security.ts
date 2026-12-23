@@ -17,6 +17,9 @@ const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
 
 const SENSITIVE_HEADER_PATTERN = /(authorization|cookie|token|secret|api[-_]?key|password|session)/i;
 
+const MAX_HEADER_LENGTH = 4096;
+const MAX_COOKIE_LENGTH = 16_384;
+
 const proxyAgents = new Map<string, ProxyAgent>();
 
 function getProxyAgent(proxyUrl: string): ProxyAgent {
@@ -260,7 +263,8 @@ export function sanitizeHeaders(headers: CustomHeader[] | undefined): CustomHead
     if (!/^[A-Za-z0-9-]{1,64}$/.test(name)) {
       throw new Error(`Invalid HTTP header name: "${name}"`);
     }
-    if (/[\r\n\0]/.test(value) || value.length > 4096) {
+    const maxLength = name.toLowerCase() === 'cookie' ? MAX_COOKIE_LENGTH : MAX_HEADER_LENGTH;
+    if (/[\r\n\0]/.test(value) || value.length > maxLength) {
       throw new Error(`Invalid HTTP header value for "${name}"`);
     }
     cleaned.push({ name, value });

@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Send to Drive Downloader",
+  "version": "1.0.0",
+  "description": "Send links, pages and browser downloads to your own Drive Downloader server.",
+  "icons": {
+    "192": "icons/icon-192.png"
+  },
+  "action": {
+    "default_title": "Send to Drive Downloader",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "192": "icons/icon-192.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "service_worker": "background.js",
+    "scripts": [
+      "background.js"
+    ],
+    "type": "module"
+  },
+  "permissions": [
+    "activeTab",
+    "contextMenus",
+    "cookies",
+    "downloads",
+    "notifications",
+    "storage"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "drive-downloader@unwreck.dev",
+      "strict_min_version": "128.0"
+    }
+  }
+}
