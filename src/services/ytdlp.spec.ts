@@ -4,6 +4,7 @@ import {
   buildYtDlpInspectArgs,
   detectPlatformLabel,
   isYtDlpPlatformUrl,
+  isYtDlpPlaylistUrl,
   parseYtDlpInspectJson,
   parseYtDlpProgressLine,
   sanitizeYtDlpFormat,
@@ -30,6 +31,13 @@ describe('yt-dlp platform detection & format validation', () => {
     );
     expect(detectPlatformLabel(new URL('https://youtu.be/1'))).toBe('YouTube');
     expect(detectPlatformLabel(new URL('https://soundcloud.com/a/b'))).toBe('SoundCloud');
+  });
+
+  it('treats list pages as playlists but not watch links with a list id', () => {
+    expect(isYtDlpPlaylistUrl(new URL('https://www.youtube.com/playlist?list=PL1'))).toBe(true);
+    expect(isYtDlpPlaylistUrl(new URL('https://soundcloud.com/artist/sets/mix'))).toBe(true);
+    expect(isYtDlpPlaylistUrl(new URL('https://a.bandcamp.com/album/x'))).toBe(true);
+    expect(isYtDlpPlaylistUrl(new URL('https://www.youtube.com/watch?v=1&list=PL1'))).toBe(false);
   });
 
   it('validates ytDlpFormat presets cleanly', () => {

@@ -99,7 +99,10 @@ function filenameFromUrl(rawUrl: string): string {
   }
 }
 
-export function groupMultipartUrls(urls: string[]): MultipartGroup[] {
+export function groupMultipartUrls(
+  urls: string[],
+  names?: ReadonlyMap<string, string>,
+): MultipartGroup[] {
   const buckets = new Map<
     string,
     { baseName: string; firstIndex: number; items: Array<{ url: string; partOrder: number }> }
@@ -108,7 +111,7 @@ export function groupMultipartUrls(urls: string[]): MultipartGroup[] {
 
   for (let i = 0; i < urls.length; i += 1) {
     const url = urls[i];
-    const parsed = parseMultipartFilename(filenameFromUrl(url));
+    const parsed = parseMultipartFilename(names?.get(url) ?? filenameFromUrl(url));
     if (!parsed) {
       urlKeys.push(null);
       continue;

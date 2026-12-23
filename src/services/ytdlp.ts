@@ -119,6 +119,17 @@ export function isYtDlpPlatformUrl(url: URL): boolean {
   return false;
 }
 
+/** Pages that only list media. A watch link that happens to carry a playlist id is a single video. */
+export function isYtDlpPlaylistUrl(url: URL): boolean {
+  const host = stripWww(url.hostname);
+  if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') {
+    return url.pathname === '/playlist' || url.pathname.startsWith('/browse/');
+  }
+  if (host === 'soundcloud.com') return /^\/[^/]+\/sets\//.test(url.pathname);
+  if (host === 'vimeo.com') return /^\/(?:album|showcase)\//.test(url.pathname);
+  return host.endsWith('.bandcamp.com') && url.pathname.startsWith('/album/');
+}
+
 export function detectPlatformLabel(url: URL): string {
   const host = stripWww(url.hostname);
   if (host === 'music.youtube.com') return 'YouTube Music';
