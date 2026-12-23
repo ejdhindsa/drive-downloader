@@ -235,7 +235,18 @@
   </div>
 
   {#if job.error}
-    <div class="job-error">{job.error}</div>
+    <div class="job-error">
+      {#if job.errorInfo}
+        <strong>{job.errorInfo.title}</strong>
+        <span>{job.errorInfo.hint}</span>
+        <details>
+          <summary>Technical details</summary>
+          <span class="mono">{job.error}</span>
+        </details>
+      {:else}
+        {job.error}
+      {/if}
+    </div>
   {/if}
 
   <div class="card-footer">
@@ -705,6 +716,13 @@
     border-radius: var(--uw-radius-md);
     padding: var(--uw-space-2) var(--uw-space-3);
     word-break: break-word;
+    display: grid;
+    gap: var(--uw-space-1);
+  }
+
+  .job-error summary {
+    cursor: pointer;
+    opacity: 0.8;
   }
 
   .card-footer {

@@ -34,11 +34,16 @@ export interface NotificationDispatchResult {
   errors: string[];
 }
 
+function describeFailure(job: Pick<Job, 'error' | 'errorInfo'>): string {
+  if (!job.errorInfo) return job.error || 'Transfer failed';
+  return `${job.errorInfo.title}. ${job.errorInfo.hint}`;
+}
+
 export async function dispatchJobNotification(
   config: AppConfig,
   event: {
     kind: 'completed' | 'failed';
-    job: Pick<Job, 'id' | 'resolvedFilename' | 'destinationRemote' | 'error' | 'resolverName'>;
+    job: Pick<Job, 'id' | 'resolvedFilename' | 'destinationRemote' | 'error' | 'errorInfo' | 'resolverName'>;
   },
   opts?: {
     presence?: ClientPresenceTracker;
@@ -62,7 +67,7 @@ export async function dispatchJobNotification(
   const itemName = event.job.resolvedFilename || 'Transfer';
   const summary = isCompleted
     ? `${itemName} uploaded to ${event.job.destinationRemote}`
-    : `${itemName} failed: ${event.job.error || 'Transfer failed'}`;
+    : `${itemName} failed: ${describeFailure(event.job)}`;
 
   const tasks: Array<Promise<{ channel: string; ok: boolean; error?: string }>> = [];
 
