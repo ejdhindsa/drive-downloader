@@ -93,7 +93,7 @@ const RULES: ErrorRule[] = [
   {
     code: 'private',
     pattern:
-      /password-protected|is private|requires sign-in|private video|login required|members-only|is not public|needs? access|HTTP(?: Error)? 401|status=401/i,
+      /password-protected|is private|requires sign-in|private video|login required|members-only|is not public|needs? access|HTTP(?: Error)? 401|status=401|authorization failed/i,
     title: 'This link is private',
     hint: 'Ask the owner to share it publicly, or add your cookies or a login header.',
     retryable: false,
@@ -101,7 +101,7 @@ const RULES: ErrorRule[] = [
   {
     code: 'gone',
     pattern:
-      /HTTP(?: Error)? (?:404|410)|status=(?:404|410)|no longer available|video unavailable|(?:file|folder|item|release)[^.]{0,40}(?:not found|removed|deleted|unavailable)/i,
+      /HTTP(?: Error)? (?:404|410)|status=(?:404|410)|no longer available|video unavailable|(?:file|folder|item|release|resource)[^.]{0,40}(?:not found|removed|deleted|unavailable)/i,
     title: 'The file is gone',
     hint: 'The link is dead or was removed. Look for a new one.',
     retryable: false,
@@ -137,7 +137,7 @@ const RULES: ErrorRule[] = [
   {
     code: 'network',
     pattern:
-      /could not resolve|ENOTFOUND|EAI_AGAIN|ECONN|timed? ?out|network|fetch failed|socket|TLS|SSL|HTTP(?: Error)? 5\d\d|status=5\d\d/i,
+      /could not resolve|name resolution|ENOTFOUND|EAI_AGAIN|ECONN|timed? ?out|network|fetch failed|socket|TLS|SSL|HTTP(?: Error)? 5\d\d|status=5\d\d/i,
     title: 'The connection dropped',
     hint: 'This usually fixes itself on a retry.',
     retryable: true,

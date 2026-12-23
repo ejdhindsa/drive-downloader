@@ -153,6 +153,16 @@ function guessNameFromUrl(rawUrl: string): string {
   }
 }
 
+/**
+ * aria2c reports a failure as an "Exception" line, usually followed by a "->" line with the cause.
+ * The URL is dropped because it can hold tokens, and words in it would mislead the error hints.
+ */
+export function parseAria2ErrorLine(line: string): string | null {
+  const match = /^(?:Exception:|->|\[ERROR\]) ?(?:\[[^\]]*\] )?(.*)$/.exec(line.trim());
+  if (!match) return null;
+  return match[1].replace(/\bURI=\S+/g, '').replace(/CUID#\d+ - /, '').trim() || null;
+}
+
 export function buildAria2Args(
   job: Pick<Job, 'url' | 'customFilename' | 'headers'>,
   stagingDir: string,
@@ -1658,8 +1668,9 @@ export class JobQueueManager extends EventEmitter {
             continue;
           }
 
-          if (line.includes('[ERROR]') || line.includes('Exception')) {
-            lastError = line;
+          const cause = parseAria2ErrorLine(line);
+          if (cause) {
+            lastError = cause;
             this.appendLog(job, `[aria2c] ${line}`);
             this.emitJob(job);
           }
