@@ -42,8 +42,11 @@
   });
 
   let steps = $derived.by(() => {
+    const stopped =
+      job.status === 'failed' || job.status === 'cancelled' || job.status === 'paused';
+    const currentStep = stopped ? (job.stoppedAt ?? 'queued') : job.status;
     const showResolve =
-      job.status === 'resolving' || Boolean(job.resolverName && job.resolverName !== 'Direct');
+      currentStep === 'resolving' || Boolean(job.resolverName && job.resolverName !== 'Direct');
     const resolveStep = showResolve ? [{ id: 'resolving', label: 'Resolve' }] : [];
     const list =
       job.mode === 'direct'
@@ -63,17 +66,17 @@
           ];
 
     const statusOrder = list.map((s) => s.id);
-    const activeIndex = statusOrder.indexOf(job.status);
+    const activeIndex = statusOrder.indexOf(currentStep);
 
     return list.map((step, idx) => {
       let state: 'done' | 'active' | 'failed' | 'pending' = 'pending';
       if (job.status === 'completed') {
         state = 'done';
-      } else if (job.status === 'failed' || job.status === 'cancelled') {
-        state = idx === 0 ? 'done' : idx === 1 ? 'failed' : 'pending';
       } else if (activeIndex >= 0) {
         if (idx < activeIndex) state = 'done';
-        else if (idx === activeIndex) state = 'active';
+        else if (idx === activeIndex) {
+          state = job.status === 'failed' || job.status === 'cancelled' ? 'failed' : 'active';
+        }
       }
       return { ...step, state };
     });
