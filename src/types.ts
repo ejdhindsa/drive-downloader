@@ -133,6 +133,16 @@ export interface RetryFix {
   downloadAgain?: boolean;
 }
 
+/** `finish` lets running transfers end; `pause` also stops downloads, which continue later. */
+export type QueueHold = 'finish' | 'pause';
+
+export interface QueueState {
+  hold: QueueHold | null;
+  /** Typical speeds of recent transfers, or null before there are any. */
+  downloadBytesPerSec: number | null;
+  uploadBytesPerSec: number | null;
+}
+
 export interface TrafficLimit {
   /** 0 means no limit. */
   limitGb: number;
