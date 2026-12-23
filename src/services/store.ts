@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import type { Job } from '../types';
 import { redactJobForOutput } from '../utils/security';
+import { closeDatabase, inTransaction, openDatabase } from './database';
 
 export const MAX_FINISHED_JOBS = 200;
 
@@ -53,83 +55,103 @@ export async function verifyWritableDirectory(dirPath: string, label: string): P
 }
 
 export class JobStore {
-  private readonly filePath: string;
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly dataDir: string;
+  private readonly legacyPath: string;
+  private db: DatabaseSync | null = null;
+  private persisted = new Map<string, { position: number; data: string }>();
 
   constructor(dataDir: string) {
-    this.filePath = path.join(dataDir, 'jobs.json');
+    this.dataDir = dataDir;
+    this.legacyPath = path.join(dataDir, 'jobs.json');
   }
 
   async init(): Promise<Job[]> {
-    await verifyWritableDirectory(path.dirname(this.filePath), 'DATA_DIR');
+    await verifyWritableDirectory(this.dataDir, 'DATA_DIR');
+    this.db ??= openDatabase(this.dataDir);
+
+    const rows = this.db.prepare('SELECT id, position, data FROM jobs ORDER BY position').all() as Array<{
+      id: string;
+      position: number;
+      data: string;
+    }>;
+    this.persisted = new Map(rows.map((row) => [row.id, row]));
+
+    const stored = rows.map((row) => JSON.parse(row.data) as Job);
+    const imported = rows.length === 0 ? await this.importLegacyJobs() : [];
+    const jobs = [...stored, ...imported].map(markInterrupted);
+    await this.save(jobs);
+    return jobs;
+  }
+
+  private async importLegacyJobs(): Promise<Job[]> {
+    let raw: string;
     try {
-      const raw = await fs.readFile(this.filePath, 'utf8');
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw);
-      } catch (parseErr) {
-        const corruptPath = `${this.filePath}.corrupt-${Date.now()}`;
-        await fs.rename(this.filePath, corruptPath).catch(() => {});
-        console.warn(
-          `Corrupt jobs.json detected; quarantined to ${corruptPath} and starting with empty job list:`,
-          parseErr,
-        );
-        return [];
-      }
-      if (!Array.isArray(parsed)) {
-        const corruptPath = `${this.filePath}.corrupt-${Date.now()}`;
-        await fs.rename(this.filePath, corruptPath).catch(() => {});
-        console.warn(
-          `Invalid jobs.json format (expected array); quarantined to ${corruptPath} and starting with empty job list`,
-        );
-        return [];
-      }
-      const now = new Date().toISOString();
-      let dirty = false;
-      const jobs: Job[] = parsed.map((job: Job) => {
-        if (isActiveOrQueuedStatus(job.status)) {
-          dirty = true;
-          return {
-            ...job,
-            status: 'failed',
-            phaseLabel: 'Interrupted',
-            error: 'Container restarted while job was in progress. Click Retry to resume.',
-            finishedAt: now,
-            logs: [...(job.logs ?? []), `[${now}] Interrupted by container restart`].slice(-100),
-          };
-        }
-        return job;
-      });
-      if (dirty) {
-        await this.save(jobs);
-      }
-      return jobs;
-    } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-        return [];
-      }
+      raw = await fs.readFile(this.legacyPath, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw err;
+    }
+
+    let jobs: Job[] | null = null;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) jobs = parsed as Job[];
+    } catch {
+      // Handled below together with files that hold valid JSON of the wrong shape.
+    }
+
+    const suffix = jobs ? 'migrated' : `corrupt-${Date.now()}`;
+    if (jobs) await this.save(jobs);
+    else console.warn(`Could not read ${this.legacyPath}; moved aside as jobs.json.${suffix}`);
+    await fs.rename(this.legacyPath, `${this.legacyPath}.${suffix}`);
+    return jobs ?? [];
+  }
+
+  async save(jobs: Job[]): Promise<void> {
+    if (!this.db) return;
+    const next = new Map<string, { position: number; data: string }>();
+    trimJobHistory(jobs).forEach((job, position) => {
+      next.set(job.id, { position, data: JSON.stringify(redactJobForOutput(job)) });
+    });
+
+    try {
+      const upsert = this.db.prepare(
+        `INSERT INTO jobs (id, position, data) VALUES (?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET position = excluded.position, data = excluded.data`,
+      );
+      const remove = this.db.prepare('DELETE FROM jobs WHERE id = ?');
+      inTransaction(this.db, () => {
+        for (const id of this.persisted.keys()) {
+          if (!next.has(id)) remove.run(id);
+        }
+        for (const [id, row] of next) {
+          const previous = this.persisted.get(id);
+          if (previous?.position === row.position && previous.data === row.data) continue;
+          upsert.run(id, row.position, row.data);
+        }
+      });
+      this.persisted = next;
+    } catch (err) {
+      console.error('Failed to persist jobs:', err);
     }
   }
 
-  save(jobs: Job[]): Promise<void> {
-    const trimmed = trimJobHistory(jobs).map(redactJobForOutput);
-    const payload = JSON.stringify(trimmed, null, 2);
-    this.writeChain = this.writeChain
-      .then(async () => {
-        const tmpPath = `${this.filePath}.tmp`;
-        const fh = await fs.open(tmpPath, 'w');
-        try {
-          await fh.writeFile(payload, 'utf8');
-          await fh.sync();
-        } finally {
-          await fh.close();
-        }
-        await fs.rename(tmpPath, this.filePath);
-      })
-      .catch((err) => {
-        console.error('Failed to persist jobs.json:', err);
-      });
-    return this.writeChain;
+  close(): void {
+    if (!this.db) return;
+    this.db = null;
+    closeDatabase(this.dataDir);
   }
+}
+
+function markInterrupted(job: Job): Job {
+  if (!isActiveOrQueuedStatus(job.status)) return job;
+  const now = new Date().toISOString();
+  return {
+    ...job,
+    status: 'failed',
+    phaseLabel: 'Interrupted',
+    error: 'Container restarted while job was in progress. Click Retry to resume.',
+    finishedAt: now,
+    logs: [...(job.logs ?? []), `[${now}] Interrupted by container restart`].slice(-100),
+  };
 }
