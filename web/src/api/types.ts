@@ -213,6 +213,14 @@ export interface DestinationPreset {
   options: PresetOptions;
 }
 
+export interface ApiTokenInfo {
+  id: string;
+  name: string;
+  hint: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
 export interface RefreshResponse {
   rcloneRefreshed: boolean;
   jellyfinRefreshed: boolean;

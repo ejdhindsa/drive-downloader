@@ -6,7 +6,10 @@
 #   docker exec -it caddy caddy hash-password
 
 http://downloader.example.com {
-	basic_auth {
+	# The CLI and browser extension use /api/ext, where the app itself checks an API token on
+	# every request. Everything else needs the password.
+	@browser not path /api/ext/*
+	basic_auth @browser {
 		# Replace <username> and <bcrypt_hash> with your chosen username and the output of `caddy hash-password`
 		admin $2a$14$REPLACE_WITH_OUTPUT_FROM_CADDY_HASH_PASSWORD
 	}

@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
+export const EXTERNAL_API_PREFIX = '/api/ext';
+
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 export function extractInlineScriptHashes(html: string): string[] {
@@ -160,7 +162,9 @@ export function registerHttpSecurity(
       return;
     }
 
-    const csrfError = verifySameOriginRequest(request);
+    // Token routes carry no ambient credentials, so another site cannot ride along on a login.
+    const usesToken = request.url.startsWith(`${EXTERNAL_API_PREFIX}/`);
+    const csrfError = usesToken ? null : verifySameOriginRequest(request);
     if (csrfError) {
       return reply.code(403).send({ error: csrfError });
     }
