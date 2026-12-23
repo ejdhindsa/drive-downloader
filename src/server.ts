@@ -33,8 +33,11 @@ import type {
   InspectRequest,
   InspectResponse,
   Job,
+  RetryFix,
 } from './types';
 import { sanitizeHeaders, sanitizeRelativePath } from './utils/security';
+
+const CLEANUP_INTERVAL_MS = 10 * 60_000;
 
 export interface BuildAppOptions {
   config: AppConfig;
@@ -75,10 +78,18 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
   const presets = new PresetStore(config.dataDir);
   const tokens = new ApiTokenStore(config.dataDir);
   app.addHook('onClose', async () => {
+    clearInterval(cleanupTimer);
     presets.close();
     tokens.close();
   });
   registerExternalApi(app, { queue, presets, tokens });
+
+  const cleanupTimer = setInterval(() => {
+    void queue
+      .expireKeptFiles()
+      .catch((err) => app.log.error(err, 'Cleaning up old files failed'));
+  }, CLEANUP_INTERVAL_MS);
+  cleanupTimer.unref();
 
   const statsCollector = new SystemStatsCollector(config);
   configureYtDlpCookies(config.dataDir, config.ytDlpCookiesFile);
@@ -330,9 +341,9 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
     }
   });
 
-  app.post<{ Params: { id: string } }>('/api/jobs/:id/retry', async (request, reply) => {
+  app.post<{ Params: { id: string }; Body: RetryFix | undefined }>('/api/jobs/:id/retry', async (request, reply) => {
     try {
-      const job = await queue.retryJob(request.params.id);
+      const job = await queue.retryJob(request.params.id, request.body ?? {});
       return { job };
     } catch (err) {
       const msg = (err as Error).message;

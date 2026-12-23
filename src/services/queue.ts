@@ -11,6 +11,7 @@ import {
   REDACTED_VALUE,
 } from '../consts';
 import type {
+  ConflictPolicy,
   CreateJobsRequest,
   CustomHeader,
   DiskStatus,
@@ -19,6 +20,7 @@ import type {
   JobProgress,
   JobSource,
   ResolvedTarget,
+  RetryFix,
   TrafficStatus,
 } from '../types';
 import { parseChecksum, verifyChecksum } from '../utils/checksum';
@@ -45,6 +47,7 @@ import {
   pickEntryArchiveFile,
   sanitizeArchivePassword,
 } from './extractor';
+import { assertPlayableVideos, assertRealFile, findRiskyFiles } from './file-checks';
 import { TransferHistory } from './history';
 import { describeJobError } from './job-errors';
 import { type MediaLookup, organizeMediaFiles } from './media-naming';
@@ -252,7 +255,10 @@ function describeUpload(files: string[], job: Job): string {
 }
 
 const TRASH_TTL_MS = 60_000;
+const KEEP_FAILED_FILES_MS = 24 * 60 * 60_000;
 const PARTIAL_FILE = /\.(?:aria2|part|ytdl)$/;
+// The kept file is what the site sent by mistake, so trying it again cannot help.
+const FETCH_AGAIN_CODES = new Set(['web-page', 'human-check', 'broken-video', 'archive-damaged']);
 const MAX_SCHEDULE_DAYS = 30;
 
 function sanitizeStartAt(raw: string | undefined): string | undefined {
@@ -264,6 +270,43 @@ function sanitizeStartAt(raw: string | undefined): string | undefined {
     throw new Error(`Start time must be within ${MAX_SCHEDULE_DAYS} days`);
   }
   return new Date(time).toISOString();
+}
+
+type TransferSettings = Omit<CreateJobsRequest, 'urls'>;
+
+function parseDestination(req: TransferSettings) {
+  const folder = sanitizeFolderName(req.folder);
+  const subfolder = [req.existingSubfolder, req.newSubfolder]
+    .map(sanitizeRelativePath)
+    .filter(Boolean)
+    .join('/');
+  return { folder, subfolder, relativeDir: [folder, subfolder].filter(Boolean).join('/') };
+}
+
+function parseTransferSettings(req: TransferSettings) {
+  const mode: Job['mode'] = req.mode === 'direct' ? 'direct' : 'staged';
+  const isStaged = mode === 'staged';
+  const autoExtract = isStaged && Boolean(req.autoExtract);
+  const archivePassword = sanitizeArchivePassword(req.archivePassword);
+  return {
+    mode,
+    conflictPolicy: parseConflictPolicy(req.conflictPolicy),
+    ytDlpFormat: isStaged ? sanitizeYtDlpFormat(req.ytDlpFormat) : undefined,
+    ytDlpOptions: isStaged ? sanitizeYtDlpOptions(req.ytDlpOptions) : undefined,
+    autoExtract,
+    autoRefreshJellyfin: Boolean(req.autoRefreshJellyfin),
+    renameMedia: isStaged && req.renameMedia ? true : undefined,
+    archivePassword: autoExtract ? archivePassword : undefined,
+  };
+}
+
+function parseConflictPolicy(raw: string | undefined): ConflictPolicy {
+  return raw === 'overwrite' || raw === 'rename' ? raw : 'skip';
+}
+
+/** The password itself stays in memory; the job only remembers that it needs one. */
+function jobFieldsOf({ archivePassword, ...fields }: ReturnType<typeof parseTransferSettings>) {
+  return { ...fields, hasArchivePassword: archivePassword ? true : undefined };
 }
 
 export class DuplicateTransferError extends Error {
@@ -344,9 +387,37 @@ export class JobQueueManager extends EventEmitter {
     for (const job of this.jobs) {
       if (isActiveOrQueuedStatus(job.status)) await this.recoverInterruptedJob(job);
     }
+    await this.expireKeptFiles();
     await this.removeOrphanedStaging();
     await this.store.save(this.jobs);
     this.pumpQueue();
+  }
+
+  /** Called on a timer by the server, and at startup. */
+  async expireKeptFiles(now = Date.now()): Promise<void> {
+    const expired = this.jobs.filter((job) => job.keptUntil && Date.parse(job.keptUntil) <= now);
+    for (const job of expired) await this.dropKeptFiles(job, 'The kept files expired');
+    if (expired.length > 0) await this.store.save(this.jobs);
+  }
+
+  private async dropKeptFiles(job: Job, reason: string): Promise<void> {
+    await this.discardStaging(job);
+    this.appendLog(job, `${reason} and were deleted`);
+    this.emitJob(job, true);
+  }
+
+  /** Kept files are a convenience, so they go first when a transfer needs the room. */
+  async freeDiskSpace(neededBytes: number): Promise<DiskStatus> {
+    let disk = await this.getDiskStatus();
+    const kept = this.jobs
+      .filter((job) => job.keptUntil && !this.activeControllers.has(job.id))
+      .sort((a, b) => a.keptUntil!.localeCompare(b.keptUntil!));
+    for (const job of kept) {
+      if (disk.freeBytes >= neededBytes) break;
+      await this.dropKeptFiles(job, 'The kept files were in the way of another transfer');
+      disk = await this.getDiskStatus();
+    }
+    return disk;
   }
 
   /** Only touches folders named like a job id, in case STAGING_DIR is shared with something else. */
@@ -391,17 +462,25 @@ export class JobQueueManager extends EventEmitter {
   /** Credentials live in memory only, so a job that needs them cannot survive a restart. */
   private hasLostCredentials(job: Job): boolean {
     const lostHeaders =
-      job.headers.some((h) => h.value === REDACTED_VALUE) && !this.liveHeaders.has(job.id);
-    return lostHeaders || Boolean(job.hasArchivePassword && !this.livePasswords.has(job.id));
+      !job.downloadComplete &&
+      job.headers.some((h) => h.value === REDACTED_VALUE) &&
+      !this.liveHeaders.has(job.id);
+    const lostPassword =
+      job.hasArchivePassword && job.uploadDir === undefined && !this.livePasswords.has(job.id);
+    return lostHeaders || Boolean(lostPassword);
   }
 
-  private assertCredentials(job: Job): void {
+  private async assertRunnable(job: Job): Promise<void> {
     if (this.hasLostCredentials(job)) throw new Error(LOST_CREDENTIALS_MESSAGE);
+    await validatePublicUrl(job.url);
   }
 
   private async discardStaging(job: Job): Promise<void> {
     job.stagingRun = undefined;
     job.uploadDir = undefined;
+    job.downloadComplete = undefined;
+    job.prepared = undefined;
+    job.keptUntil = undefined;
     await this.removeJobStagingDirs(job.id);
   }
 
@@ -437,10 +516,7 @@ export class JobQueueManager extends EventEmitter {
       throw new Error('Cannot queue more than 50 URLs in a single batch');
     }
 
-    const folder = sanitizeFolderName(req.folder);
-    const existingSub = sanitizeRelativePath(req.existingSubfolder);
-    const newSub = sanitizeRelativePath(req.newSubfolder);
-    const subfolder = [existingSub, newSub].filter(Boolean).join('/');
+    const { folder, subfolder, relativeDir } = parseDestination(req);
     const customFilename = sanitizeFilename(req.customFilename);
 
     if (urls.length > 1 && customFilename) {
@@ -486,22 +562,13 @@ export class JobQueueManager extends EventEmitter {
 
     const rawHeaders = sanitizeHeaders(req.headers);
     const redactedHeaders = redactHeaders(rawHeaders);
-    const archivePassword = sanitizeArchivePassword(req.archivePassword);
-    const mode = req.mode === 'direct' ? 'direct' : 'staged';
-    const conflictPolicy =
-      req.conflictPolicy === 'overwrite' || req.conflictPolicy === 'rename'
-        ? req.conflictPolicy
-        : 'skip';
-    const ytDlpFormat = mode === 'staged' ? sanitizeYtDlpFormat(req.ytDlpFormat) : undefined;
-    const ytDlpOptions = mode === 'staged' ? sanitizeYtDlpOptions(req.ytDlpOptions) : undefined;
+    const settings = parseTransferSettings(req);
+    const { mode, autoExtract, archivePassword } = settings;
     if (mode === 'direct' && rawHeaders.length > 0) {
       throw new Error(
         'Custom HTTP headers are only supported in Staged mode (rclone copyurl applies --header globally to Google Drive API requests)',
       );
     }
-    const autoExtract = mode === 'staged' ? Boolean(req.autoExtract) : false;
-    const autoRefreshJellyfin = Boolean(req.autoRefreshJellyfin);
-    const renameMedia = mode === 'staged' && req.renameMedia ? true : undefined;
 
     // Validate all URLs (including SSRF DNS lookup) before accepting the batch.
     const validatedUrls: string[] = [];
@@ -515,8 +582,7 @@ export class JobQueueManager extends EventEmitter {
       if (duplicates.length > 0) throw new DuplicateTransferError(duplicates);
     }
 
-    const relDest = [folder, subfolder].filter(Boolean).join('/');
-    const destinationRemote = `${this.config.rcloneRoot}/${relDest}`;
+    const destinationRemote = `${this.config.rcloneRoot}/${relativeDir}`;
     const now = new Date().toISOString();
 
     const groupedEntries: MultipartGroup[] = autoExtract
@@ -533,7 +599,7 @@ export class JobQueueManager extends EventEmitter {
       if (rawHeaders.length > 0) {
         this.liveHeaders.set(id, rawHeaders);
       }
-      if (archivePassword && autoExtract) {
+      if (archivePassword) {
         this.livePasswords.set(id, archivePassword);
       }
       const jobSources = entry.urls.flatMap((u) => (sources.has(u) ? [[u, sources.get(u)!]] : []));
@@ -548,14 +614,7 @@ export class JobQueueManager extends EventEmitter {
         destinationRemote,
         customFilename: jobCustomFilename,
         resolvedFilename: jobCustomFilename || entry.groupName || guessNameFromUrl(url),
-        mode,
-        conflictPolicy,
-        ytDlpFormat,
-        ytDlpOptions,
-        autoExtract,
-        autoRefreshJellyfin,
-        renameMedia,
-        hasArchivePassword: archivePassword && autoExtract ? true : undefined,
+        ...jobFieldsOf(settings),
         checksum,
         headers: redactedHeaders,
         status: 'queued',
@@ -661,9 +720,7 @@ export class JobQueueManager extends EventEmitter {
     if (job.status !== 'paused') {
       throw new Error('Only paused jobs can be resumed');
     }
-    this.assertCredentials(job);
-
-    await validatePublicUrl(job.url);
+    await this.assertRunnable(job);
 
     job.status = 'queued';
     job.phaseLabel = 'Queued';
@@ -702,19 +759,10 @@ export class JobQueueManager extends EventEmitter {
 
     for (const job of targets) {
       try {
-        this.assertCredentials(job);
-        await validatePublicUrl(job.url);
+        await this.requeue(job);
       } catch {
         continue;
       }
-      job.status = 'queued';
-      job.phaseLabel = 'Queued';
-      job.error = undefined;
-      job.errorInfo = undefined;
-      job.autoRetries = undefined;
-      job.startedAt = undefined;
-      job.finishedAt = undefined;
-      job.progress = defaultProgress();
       this.appendLog(job, 'Retrying job (bulk retry)...');
       retried += 1;
     }
@@ -765,7 +813,43 @@ export class JobQueueManager extends EventEmitter {
     return cancelled;
   }
 
-  async retryJob(id: string): Promise<Job> {
+  /** Changes nothing when the job cannot run, so the kept files survive a refusal. */
+  private async requeue(job: Job, fix: RetryFix = {}): Promise<void> {
+    const isUseless = FETCH_AGAIN_CODES.has(job.errorInfo?.code ?? '');
+    if (fix.downloadAgain || (isUseless && !fix.keepArchive && !fix.acceptWarnings)) {
+      await this.assertRunnable({ ...job, downloadComplete: undefined, uploadDir: undefined });
+      await this.discardStaging(job);
+    } else {
+      await this.assertRunnable(job);
+    }
+    job.status = 'queued';
+    job.phaseLabel = 'Queued';
+    job.error = undefined;
+    job.errorInfo = undefined;
+    job.keptUntil = undefined;
+    job.autoRetries = undefined;
+    job.startedAt = undefined;
+    job.finishedAt = undefined;
+    job.progress = defaultProgress();
+  }
+
+  private applyFix(job: Job, fix: RetryFix): void {
+    const password = sanitizeArchivePassword(fix.archivePassword);
+    if (password) {
+      this.livePasswords.set(job.id, password);
+      job.hasArchivePassword = true;
+    }
+    if (fix.conflictPolicy) job.conflictPolicy = parseConflictPolicy(fix.conflictPolicy);
+    if (fix.keepArchive) {
+      job.autoExtract = false;
+      job.hasArchivePassword = undefined;
+      this.livePasswords.delete(job.id);
+    }
+    if (fix.acceptWarnings) job.acceptWarnings = true;
+    if (fix.removePrograms) job.removePrograms = true;
+  }
+
+  async retryJob(id: string, fix: RetryFix = {}): Promise<Job> {
     const job = this.findJobInternal(id);
     if (!job) throw new Error('Job not found');
     if (this.activeControllers.has(id)) {
@@ -774,19 +858,9 @@ export class JobQueueManager extends EventEmitter {
     if (job.status !== 'failed' && job.status !== 'cancelled') {
       throw new Error('Only failed or cancelled jobs can be retried');
     }
-    this.assertCredentials(job);
-
-    await validatePublicUrl(job.url);
-
-    job.status = 'queued';
-    job.phaseLabel = 'Queued';
-    job.error = undefined;
-    job.errorInfo = undefined;
+    this.applyFix(job, fix);
+    await this.requeue(job, fix);
     job.uploadedPath = undefined;
-    job.autoRetries = undefined;
-    job.startedAt = undefined;
-    job.finishedAt = undefined;
-    job.progress = defaultProgress();
     this.appendLog(job, 'Retrying job...');
     await this.store.save(this.jobs);
     this.emitJob(job, true);
@@ -827,7 +901,7 @@ export class JobQueueManager extends EventEmitter {
       }, TRASH_TTL_MS);
       timer.unref();
     }
-    await Promise.all(removed.map((job) => this.removeJobStagingDirs(job.id)));
+    await Promise.all(removed.map((job) => this.discardStaging(job)));
     await this.store.save(this.jobs);
     this.emit('jobs-changed', this.listJobs());
   }
@@ -1083,7 +1157,12 @@ export class JobQueueManager extends EventEmitter {
       } else if (outcome.status === 'retrying') {
         await this.scheduleAutoRetry(job, outcome.error);
       } else {
-        await this.discardStaging(job);
+        const hasFilesToKeep = job.downloadComplete || job.uploadDir !== undefined;
+        if (outcome.status === 'failed' && hasFilesToKeep) {
+          job.keptUntil = new Date(Date.now() + KEEP_FAILED_FILES_MS).toISOString();
+        } else {
+          await this.discardStaging(job);
+        }
 
         if (outcome.status === 'completed') {
           job.status = 'completed';
@@ -1122,11 +1201,13 @@ export class JobQueueManager extends EventEmitter {
       this.activeControllers.delete(job.id);
       this.uploadPhaseIds.delete(job.id);
       this.lastEmitAt.delete(job.id);
-      const beforeCount = this.jobs.length;
-      this.jobs = trimJobHistory(this.jobs);
+      const before = this.jobs;
+      this.jobs = trimJobHistory(before);
+      const dropped = before.filter((old) => old.keptUntil && !this.jobs.includes(old));
+      for (const old of dropped) await this.discardStaging(old);
       await this.store.save(this.jobs);
       this.emitJob(job, true);
-      if (this.jobs.length !== beforeCount) {
+      if (this.jobs.length !== before.length) {
         this.emit('jobs-changed', this.listJobs());
       }
       if (outcome.status === 'completed' || outcome.status === 'failed') {
@@ -1313,7 +1394,7 @@ export class JobQueueManager extends EventEmitter {
       throw new Error('Cancelled');
     }
 
-    const disk = await this.getDiskStatus();
+    const disk = await this.freeDiskSpace(this.config.minFreeDiskBytes);
     if (signal.aborted) {
       throw new Error('Cancelled');
     }
@@ -1329,10 +1410,11 @@ export class JobQueueManager extends EventEmitter {
       const readyDir = path.join(jobStagingDir, path.basename(job.uploadDir));
       if ((await listRemainingFiles(readyDir)).length > 0) {
         this.appendLog(job, 'Files are already downloaded; continuing with the upload');
-        await this.uploadStagedFiles(job, readyDir, signal);
+        await this.checkRenameAndUpload(job, readyDir, signal);
         return;
       }
       job.uploadDir = undefined;
+      job.prepared = undefined;
     }
 
     await fs.mkdir(jobStagingDir, { recursive: true });
@@ -1341,6 +1423,148 @@ export class JobQueueManager extends EventEmitter {
       throw new Error('Cancelled');
     }
 
+    const listDownloads = async () =>
+      (await fs.readdir(jobStagingDir)).filter((name) => !name.endsWith('.aria2'));
+    if (job.downloadComplete && (await listDownloads()).length > 0) {
+      this.appendLog(job, 'Files are already on the server; skipping the download');
+    } else {
+      job.downloadComplete = undefined;
+      await this.downloadToStaging(job, jobStagingDir, signal);
+      job.downloadComplete = true;
+      await this.store.save(this.jobs);
+    }
+
+    const isMultiPart = (job.partUrls?.length ?? 0) > 1;
+    const downloadedEntries = await listDownloads();
+    if (downloadedEntries.length === 0) {
+      throw new Error('aria2c finished but no file was found in staging directory');
+    }
+
+    let downloadedBytes = 0;
+    let largest = { name: downloadedEntries[0], size: -1 };
+    for (const file of downloadedEntries) {
+      const st = await fs.stat(path.join(jobStagingDir, file));
+      if (!st.isFile()) continue;
+      downloadedBytes += st.size;
+      if (st.size > largest.size) largest = { name: file, size: st.size };
+    }
+    job.sizeBytes = downloadedBytes;
+
+    const entryArchive = job.autoExtract ? pickEntryArchiveFile(downloadedEntries) : null;
+    if (!isMultiPart) {
+      job.resolvedFilename = largest.name;
+    }
+    let uploadSourceDir = jobStagingDir;
+
+    if (job.autoExtract && entryArchive && (downloadedEntries.length === 1 || isMultiPart)) {
+      const archivePath = path.join(jobStagingDir, entryArchive);
+      const extractDir = path.join(jobStagingDir, 'extracted');
+      const postDownloadDisk = await this.getDiskStatus();
+
+      job.status = 'extracting';
+      job.phaseLabel = isMultiPart
+        ? `Extracting ${downloadedEntries.length}-part archive (${entryArchive})`
+        : `Extracting ${entryArchive}`;
+      job.progress = {
+        percent: 0,
+        bytesDone: 0,
+        bytesTotal: 0,
+        speedBytesPerSec: 0,
+        etaSeconds: null,
+      };
+      this.appendLog(
+        job,
+        isMultiPart
+          ? `Extracting ${downloadedEntries.length}-part archive starting at: ${entryArchive}`
+          : `Extracting archive: ${entryArchive}`,
+      );
+      this.emitJob(job, true);
+
+      await extractArchive(
+        archivePath,
+        extractDir,
+        signal,
+        (line) => {
+          this.appendLog(job, `[extract] ${line}`);
+          this.emitJob(job);
+        },
+        {
+          maxExtractBytes: this.config.maxExtractBytes,
+          freeDiskBytes: postDownloadDisk.freeBytes,
+          minFreeDiskBytes: this.config.minFreeDiskBytes,
+          totalArchiveSizeBytes: downloadedBytes,
+          isMultiPart,
+          password: this.livePasswords.get(job.id),
+        },
+      );
+
+      const extractedItems = await fs.readdir(extractDir);
+      if (extractedItems.length === 0) {
+        throw new Error('Archive extracted cleanly but contained no files');
+      }
+
+      this.appendLog(job, `Extracted ${extractedItems.length} top-level item(s)`);
+      uploadSourceDir = extractDir;
+    }
+
+    job.uploadDir = path.relative(jobStagingDir, uploadSourceDir);
+    await this.store.save(this.jobs);
+    if (uploadSourceDir !== jobStagingDir) {
+      await Promise.all(
+        downloadedEntries.map((file) => fs.unlink(path.join(jobStagingDir, file)).catch(() => {})),
+      );
+    }
+    await this.checkRenameAndUpload(job, uploadSourceDir, signal);
+  }
+
+  private async checkRenameAndUpload(job: Job, dir: string, signal: AbortSignal): Promise<void> {
+    if (!job.prepared) {
+      await this.checkPrograms(job, dir);
+      if (!job.acceptWarnings) {
+        job.phaseLabel = 'Checking the files';
+        this.emitJob(job, true);
+        await assertPlayableVideos(dir, signal);
+      }
+      if (job.renameMedia) await this.renameMediaFiles(job, dir);
+      job.prepared = true;
+      await this.store.save(this.jobs);
+    }
+    await this.uploadStagedFiles(job, dir, signal);
+  }
+
+  private async checkPrograms(job: Job, dir: string): Promise<void> {
+    if (job.acceptWarnings && !job.removePrograms) return;
+    const programs = await findRiskyFiles(dir, {
+      names: [job.resolvedFilename ?? ''],
+      expectsMedia: job.renameMedia,
+    });
+    if (programs.length === 0) return;
+    if (!job.removePrograms) {
+      const listed = programs.slice(0, 5).join(', ');
+      const more = programs.length > 5 ? ` and ${programs.length - 5} more` : '';
+      throw new Error(`Programs found in this download: ${listed}${more}`);
+    }
+    for (const file of programs) await fs.rm(path.join(dir, file), { force: true });
+    this.appendLog(job, `Left out ${programs.length} program(s): ${programs.join(', ')}`);
+    if ((await listRemainingFiles(dir)).length === 0) {
+      throw new Error('Nothing was left to upload after removing the programs');
+    }
+  }
+
+  private async countDownload(stagingDir: string): Promise<(bytesDone: number) => void> {
+    const isResumed = (await fs.readdir(stagingDir)).some((name) => PARTIAL_FILE.test(name));
+    return this.getTraffic().follow('down', isResumed);
+  }
+
+  private async tuneUpload(files: number): Promise<UploadTuning> {
+    return planUpload(await readAvailableMemory(), { files, maxUploads: this.maxUploads });
+  }
+
+  private async downloadToStaging(
+    job: Job,
+    jobStagingDir: string,
+    signal: AbortSignal,
+  ): Promise<void> {
     const executionHeaders = this.getExecutionHeaders(job);
     let firstResolved: Awaited<ReturnType<typeof this.resolveJobUrl>> | undefined;
     if (!job.partUrls) {
@@ -1424,101 +1648,14 @@ export class JobQueueManager extends EventEmitter {
         // Small files can finish before aria2c reports any progress.
         count((await fs.stat(filePath).catch(() => null))?.size ?? 0);
         await this.verifyDownload(job, target, filePath, signal);
+        if (!job.acceptWarnings) {
+          job.downloadComplete = !isMultiPart;
+          await assertRealFile(filePath);
+        }
       }
     }
 
     job.downloadMs = (job.downloadMs ?? 0) + (Date.now() - downloadStartedAt);
-    const downloadedEntries = (await fs.readdir(jobStagingDir)).filter(
-      (name) => !name.endsWith('.aria2'),
-    );
-    if (downloadedEntries.length === 0) {
-      throw new Error('aria2c finished but no file was found in staging directory');
-    }
-
-    let downloadedBytes = 0;
-    let largest = { name: downloadedEntries[0], size: -1 };
-    for (const file of downloadedEntries) {
-      const st = await fs.stat(path.join(jobStagingDir, file));
-      if (!st.isFile()) continue;
-      downloadedBytes += st.size;
-      if (st.size > largest.size) largest = { name: file, size: st.size };
-    }
-    job.sizeBytes = downloadedBytes;
-
-    const entryArchive = job.autoExtract ? pickEntryArchiveFile(downloadedEntries) : null;
-    if (!isMultiPart) {
-      job.resolvedFilename = largest.name;
-    }
-    let uploadSourceDir = jobStagingDir;
-
-    if (job.autoExtract && entryArchive && (downloadedEntries.length === 1 || isMultiPart)) {
-      const archivePath = path.join(jobStagingDir, entryArchive);
-      const extractDir = path.join(jobStagingDir, 'extracted');
-      const postDownloadDisk = await this.getDiskStatus();
-
-      job.status = 'extracting';
-      job.phaseLabel = isMultiPart
-        ? `Extracting ${downloadedEntries.length}-part archive (${entryArchive})`
-        : `Extracting ${entryArchive}`;
-      job.progress = {
-        percent: 0,
-        bytesDone: 0,
-        bytesTotal: 0,
-        speedBytesPerSec: 0,
-        etaSeconds: null,
-      };
-      this.appendLog(
-        job,
-        isMultiPart
-          ? `Extracting ${downloadedEntries.length}-part archive starting at: ${entryArchive}`
-          : `Extracting archive: ${entryArchive}`,
-      );
-      this.emitJob(job, true);
-
-      await extractArchive(
-        archivePath,
-        extractDir,
-        signal,
-        (line) => {
-          this.appendLog(job, `[extract] ${line}`);
-          this.emitJob(job);
-        },
-        {
-          maxExtractBytes: this.config.maxExtractBytes,
-          freeDiskBytes: postDownloadDisk.freeBytes,
-          minFreeDiskBytes: this.config.minFreeDiskBytes,
-          totalArchiveSizeBytes: downloadedBytes,
-          isMultiPart,
-          password: this.livePasswords.get(job.id),
-        },
-      );
-
-      await Promise.all(
-        downloadedEntries.map((file) => fs.unlink(path.join(jobStagingDir, file)).catch(() => {})),
-      );
-      const extractedItems = await fs.readdir(extractDir);
-      if (extractedItems.length === 0) {
-        throw new Error('Archive extracted cleanly but contained no files');
-      }
-
-      this.appendLog(job, `Extracted ${extractedItems.length} top-level item(s)`);
-      uploadSourceDir = extractDir;
-    }
-
-    if (job.renameMedia) await this.renameMediaFiles(job, uploadSourceDir);
-
-    job.uploadDir = path.relative(jobStagingDir, uploadSourceDir);
-    await this.store.save(this.jobs);
-    await this.uploadStagedFiles(job, uploadSourceDir, signal);
-  }
-
-  private async countDownload(stagingDir: string): Promise<(bytesDone: number) => void> {
-    const isResumed = (await fs.readdir(stagingDir)).some((name) => PARTIAL_FILE.test(name));
-    return this.getTraffic().follow('down', isResumed);
-  }
-
-  private async tuneUpload(files: number): Promise<UploadTuning> {
-    return planUpload(await readAvailableMemory(), { files, maxUploads: this.maxUploads });
   }
 
   /** The upload has already succeeded here, so a database error must not change the outcome. */

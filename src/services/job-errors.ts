@@ -14,6 +14,34 @@ const RULES: ErrorRule[] = [
     retryable: false,
   },
   {
+    code: 'risky-files',
+    pattern: /^Programs found in this download/i,
+    title: 'There are programs in this download',
+    hint: 'Films, music and books do not need them, and they are a common way to spread malware.',
+    retryable: false,
+  },
+  {
+    code: 'broken-video',
+    pattern: /^The video is damaged/i,
+    title: 'The video is damaged',
+    hint: 'Download it again, or look for another copy.',
+    retryable: false,
+  },
+  {
+    code: 'short-video',
+    pattern: /^The video is far too short/i,
+    title: 'This does not look like the whole film',
+    hint: 'It may be a sample or a fake. Look for another copy, or upload it anyway.',
+    retryable: false,
+  },
+  {
+    code: 'web-page',
+    pattern: /^The site sent (?:a web page|an error message|an empty file)/i,
+    title: 'The site did not send the file',
+    hint: 'The link has probably expired. Copy a fresh one, or try Open in browser.',
+    retryable: false,
+  },
+  {
     code: 'missing-tool',
     pattern: /spawn \S+ ENOENT|not found in PATH|yt-dlp is not installed/i,
     title: 'A download tool is missing on the server',
@@ -66,7 +94,7 @@ const RULES: ErrorRule[] = [
     code: 'already-exists',
     pattern: /already exist/i,
     title: 'The file is already in Drive',
-    hint: 'Choose Auto-rename or Overwrite if you want another copy.',
+    hint: 'Keep both copies, or overwrite the one in Drive.',
     retryable: false,
   },
   {
@@ -80,7 +108,7 @@ const RULES: ErrorRule[] = [
     code: 'archive-password',
     pattern: /wrong password|cannot open encrypted|archive password/i,
     title: 'The archive password is missing or wrong',
-    hint: 'Queue the link again with the right password under Advanced.',
+    hint: 'Enter the password to extract it, or upload the archive as it is.',
     retryable: false,
   },
   {

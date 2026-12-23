@@ -35,7 +35,10 @@ export async function waitFor(check: () => boolean | undefined, timeoutMs = 15_0
   }
 }
 
-/** Fake `aria2c` and `rclone` that log their arguments and copy files into a local "Drive" folder. */
+/**
+ * Fake tools. `aria2c` and `rclone` log their arguments and copy files into a local "Drive" folder;
+ * `7zz` opens anything with the password "secret"; `ffprobe` calls every video healthy.
+ */
 async function installStubBinaries(binDir: string): Promise<void> {
   await fs.mkdir(binDir, { recursive: true });
   await fs.writeFile(
@@ -47,7 +50,28 @@ for a in "$@"; do
 done
 if [ -f "$STUB_DIR/aria2c.fail" ]; then cat "$STUB_DIR/aria2c.fail"; exit 1; fi
 [ -n "$o" ] || o="\${u##*/}"
-printf 'payload' > "$d/$o"
+if [ -f "$STUB_DIR/aria2c.body" ]; then cp "$STUB_DIR/aria2c.body" "$d/$o"; else printf 'payload' > "$d/$o"; fi
+`,
+    { mode: 0o755 },
+  );
+  await fs.writeFile(
+    path.join(binDir, '7zz'),
+    `#!/bin/sh
+if [ "$1" = l ]; then printf -- '----------\\nPath = film.mkv\\nSize = 7\\n'; exit 0; fi
+for a in "$@"; do case "$a" in -o*) d="\${a#-o}";; -psecret) ok=1;; esac; done
+[ -n "$ok" ] || { echo 'Enter password:'; echo 'Break signaled'; exit 255; }
+printf 'payload' > "$d/film.mkv"
+`,
+    { mode: 0o755 },
+  );
+  await fs.writeFile(
+    path.join(binDir, 'ffprobe'),
+    `#!/bin/sh
+if [ -f "$STUB_DIR/ffprobe.fail" ]; then exit 1; fi
+case "$*" in
+  *packet=*) echo 6990;;
+  *) printf '{"format":{"duration":"7000"},"streams":[{"codec_type":"video"}]}';;
+esac
 `,
     { mode: 0o755 },
   );
