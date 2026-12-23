@@ -106,9 +106,31 @@ export interface Job {
   downloadMs?: number;
   uploadMs?: number;
   checksum?: Checksum;
+  /** Everything is in staging, so a retry can skip the download. */
+  downloadComplete?: boolean;
+  /** The staged files passed their checks and have their final names. */
+  prepared?: boolean;
+  /** ISO time until which the files of a failed job stay on the server for another try. */
+  keptUntil?: string;
+  /** The user saw a warning about these files and wants them anyway. */
+  acceptWarnings?: boolean;
+  /** Programs found in the download are deleted instead of stopping the job. */
+  removePrograms?: boolean;
   createdAt: string;
   startedAt?: string;
   finishedAt?: string;
+}
+
+/** What to change before trying a failed job again. */
+export interface RetryFix {
+  archivePassword?: string;
+  conflictPolicy?: ConflictPolicy;
+  /** Upload the archive as it is. */
+  keepArchive?: boolean;
+  acceptWarnings?: boolean;
+  removePrograms?: boolean;
+  /** Fetch the files again instead of using the ones kept on the server. */
+  downloadAgain?: boolean;
 }
 
 export interface TrafficLimit {
