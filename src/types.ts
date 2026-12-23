@@ -111,6 +111,21 @@ export interface Job {
   finishedAt?: string;
 }
 
+export interface TrafficLimit {
+  /** 0 means no limit. */
+  limitGb: number;
+  counts: 'both' | 'down' | 'up';
+}
+
+export interface TrafficStatus extends TrafficLimit {
+  /** `YYYY-MM` in the server's time zone. */
+  month: string;
+  downBytes: number;
+  upBytes: number;
+  countedBytes: number;
+  percent: number | null;
+}
+
 export interface HistoryEntry {
   id: string;
   url: string;

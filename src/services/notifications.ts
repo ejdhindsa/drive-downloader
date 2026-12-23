@@ -20,11 +20,11 @@ interface DispatchOptions {
   lookupFn?: DnsLookupFn;
 }
 
-interface Message {
+export interface Alert {
   title: string;
   summary: string;
-  hasFailure: boolean;
-  fields: Array<{ name: string; value: string; inline: boolean }>;
+  isProblem: boolean;
+  fields?: Array<{ name: string; value: string; inline: boolean }>;
 }
 
 const MAX_LISTED_JOBS = 10;
@@ -44,7 +44,7 @@ function describeFailure(job: JobNotification['job']): string {
   return `${job.errorInfo.title}. ${job.errorInfo.hint}`;
 }
 
-function buildMessage(events: JobNotification[]): Message {
+function buildAlert(events: JobNotification[]): Alert {
   const failed = events.filter((event) => event.kind === 'failed');
   const hasFailure = failed.length > 0;
   const nameOf = (event: JobNotification) => event.job.resolvedFilename || 'Transfer';
@@ -57,7 +57,7 @@ function buildMessage(events: JobNotification[]): Message {
       summary: hasFailure
         ? `${nameOf(event)} failed: ${describeFailure(job)}`
         : `${nameOf(event)} uploaded to ${job.destinationRemote}`,
-      hasFailure,
+      isProblem: hasFailure,
       fields: [
         { name: 'Destination', value: job.destinationRemote, inline: true },
         ...(job.resolverName ? [{ name: 'Source', value: job.resolverName, inline: true }] : []),
@@ -80,7 +80,7 @@ function buildMessage(events: JobNotification[]): Message {
   return {
     title: `Transfers: ${counts.filter(Boolean).join(', ')}`,
     summary: lines.join('\n'),
-    hasFailure,
+    isProblem: hasFailure,
     fields: [{ name: 'Destination', value: destinations.slice(0, 5).join('\n'), inline: false }],
   };
 }
@@ -90,8 +90,17 @@ export async function dispatchNotifications(
   events: JobNotification[],
   opts: DispatchOptions = {},
 ): Promise<NotificationDispatchResult> {
-  if (events.length === 0) return { sent: [], errors: [] };
-  const { title, summary, hasFailure, fields } = buildMessage(events);
+  return events.length > 0
+    ? sendAlert(config, buildAlert(events), opts)
+    : { sent: [], errors: [] };
+}
+
+/** Sends one message to every channel that is set up. Failures are reported, never thrown. */
+export async function sendAlert(
+  config: AppConfig,
+  { title, summary, isProblem, fields = [] }: Alert,
+  opts: DispatchOptions = {},
+): Promise<NotificationDispatchResult> {
   const result: NotificationDispatchResult = { sent: [], errors: [] };
 
   const post = async (
@@ -124,7 +133,7 @@ export async function dispatchNotifications(
     const embed = {
       title,
       description: summary.slice(0, 4000),
-      color: hasFailure ? 0xef4444 : 0x22c55e,
+      color: isProblem ? 0xef4444 : 0x22c55e,
       fields,
       timestamp: new Date().toISOString(),
     };
@@ -135,8 +144,8 @@ export async function dispatchNotifications(
   if (config.ntfyUrl) {
     const headers = {
       Title: title,
-      Priority: hasFailure ? 'high' : 'default',
-      Tags: hasFailure ? 'warning' : 'white_check_mark',
+      Priority: isProblem ? 'high' : 'default',
+      Tags: isProblem ? 'warning' : 'white_check_mark',
     };
     tasks.push(post('ntfy', config.ntfyUrl, config.ntfyUrl, headers, summary));
   }

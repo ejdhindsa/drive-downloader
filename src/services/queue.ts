@@ -19,6 +19,7 @@ import type {
   JobProgress,
   JobSource,
   ResolvedTarget,
+  TrafficStatus,
 } from '../types';
 import { parseChecksum, verifyChecksum } from '../utils/checksum';
 import { attachAbortKill } from '../utils/process';
@@ -48,7 +49,7 @@ import { TransferHistory } from './history';
 import { describeJobError } from './job-errors';
 import { type MediaLookup, organizeMediaFiles } from './media-naming';
 import { refreshMediaTargets } from './media-refresh';
-import { NotificationBatcher, dispatchNotifications } from './notifications';
+import { NotificationBatcher, dispatchNotifications, sendAlert } from './notifications';
 import {
   assertNoSkippedFiles,
   listRemainingFiles,
@@ -65,6 +66,7 @@ import {
   verifyWritableDirectory,
 } from './store';
 import { createTmdbLookup } from './tmdb';
+import { TrafficMeter } from './traffic';
 import { type UploadTuning, planUpload, readAvailableMemory } from './upload-memory';
 import { runYtDlpDownload, sanitizeYtDlpFormat, sanitizeYtDlpOptions } from './ytdlp';
 
@@ -250,6 +252,7 @@ function describeUpload(files: string[], job: Job): string {
 }
 
 const TRASH_TTL_MS = 60_000;
+const PARTIAL_FILE = /\.(?:aria2|part|ytdl)$/;
 const MAX_SCHEDULE_DAYS = 30;
 
 function sanitizeStartAt(raw: string | undefined): string | undefined {
@@ -277,6 +280,7 @@ export class JobQueueManager extends EventEmitter {
   private readonly config: AppConfig;
   private readonly store: JobStore;
   private history: TransferHistory | null = null;
+  private traffic: TrafficMeter | null = null;
   private readonly resolverRegistry: ResolverRegistry;
   private jobs: Job[] = [];
   private readonly activeControllers = new Map<string, AbortController>();
@@ -317,11 +321,26 @@ export class JobQueueManager extends EventEmitter {
     return this.history;
   }
 
+  getTraffic(): TrafficMeter {
+    if (!this.traffic) throw new Error('The queue has not started');
+    return this.traffic;
+  }
+
+  private warnAboutTraffic(status: TrafficStatus): void {
+    const used = (status.countedBytes / GIB).toFixed(0);
+    void sendAlert(this.config, {
+      title: status.percent! >= 100 ? 'Monthly traffic limit reached' : 'Monthly traffic is running low',
+      summary: `About ${used} GB of ${status.limitGb} GB used this month (${Math.round(status.percent!)}%).`,
+      isProblem: true,
+    });
+  }
+
   async init(): Promise<void> {
     await verifyWritableDirectory(this.config.stagingDir, 'STAGING_DIR');
     this.jobs = (await this.store.init()).map(redactJobForOutput);
     this.history = new TransferHistory(this.config.dataDir);
     this.history.backfill(this.jobs);
+    this.traffic = new TrafficMeter(this.config.dataDir, (status) => this.warnAboutTraffic(status));
     for (const job of this.jobs) {
       if (isActiveOrQueuedStatus(job.status)) await this.recoverInterruptedJob(job);
     }
@@ -854,6 +873,7 @@ export class JobQueueManager extends EventEmitter {
     await this.store.save(this.jobs);
     this.store.close();
     this.history?.close();
+    this.traffic?.close();
   }
 
   private get maxUploads(): number {
@@ -1240,6 +1260,8 @@ export class JobQueueManager extends EventEmitter {
 
     await this.assertNotInDrive(job, job.customFilename || target.filename);
     const startedAt = Date.now();
+    const countDown = this.getTraffic().follow('down');
+    const countUp = this.getTraffic().follow('up');
     await runRcloneCopyUrl(
       this.config,
       {
@@ -1255,6 +1277,8 @@ export class JobQueueManager extends EventEmitter {
         signal,
         onProgress: (progress, activeName) => {
           job.progress = progress;
+          countDown(progress.bytesDone);
+          countUp(progress.bytesDone);
           if (activeName) {
             job.resolvedFilename = activeName;
           }
@@ -1386,13 +1410,20 @@ export class JobQueueManager extends EventEmitter {
         );
         this.emitJob(job, true);
 
-        await this.runAria2c(job, target.downloadUrl, partHeaders, jobStagingDir, signal, partFilename);
-        await this.verifyDownload(
+        const count = await this.countDownload(jobStagingDir);
+        await this.runAria2c(
           job,
-          target,
-          path.join(jobStagingDir, partFilename ?? job.resolvedFilename ?? ''),
+          target.downloadUrl,
+          partHeaders,
+          jobStagingDir,
           signal,
+          partFilename,
+          count,
         );
+        const filePath = path.join(jobStagingDir, partFilename ?? job.resolvedFilename ?? '');
+        // Small files can finish before aria2c reports any progress.
+        count((await fs.stat(filePath).catch(() => null))?.size ?? 0);
+        await this.verifyDownload(job, target, filePath, signal);
       }
     }
 
@@ -1481,6 +1512,11 @@ export class JobQueueManager extends EventEmitter {
     await this.uploadStagedFiles(job, uploadSourceDir, signal);
   }
 
+  private async countDownload(stagingDir: string): Promise<(bytesDone: number) => void> {
+    const isResumed = (await fs.readdir(stagingDir)).some((name) => PARTIAL_FILE.test(name));
+    return this.getTraffic().follow('down', isResumed);
+  }
+
   private async tuneUpload(files: number): Promise<UploadTuning> {
     return planUpload(await readAvailableMemory(), { files, maxUploads: this.maxUploads });
   }
@@ -1562,6 +1598,7 @@ export class JobQueueManager extends EventEmitter {
       `Running rclone move -> ${job.destinationRemote} (${tuning.chunkMib} MB chunks)`,
     );
     this.emitJob(job, true);
+    const count = this.getTraffic().follow('up');
     const startedAt = Date.now();
 
     await runRcloneMove(
@@ -1576,6 +1613,7 @@ export class JobQueueManager extends EventEmitter {
         signal,
         onProgress: (progress) => {
           job.progress = progress;
+          count(progress.bytesDone);
           this.emitJob(job);
         },
         onLog: (line) => {
@@ -1597,6 +1635,7 @@ export class JobQueueManager extends EventEmitter {
     signal: AbortSignal,
     overrideFilename?: string,
   ): Promise<void> {
+    const count = await this.countDownload(stagingDir);
     await runYtDlpDownload(
       {
         url: mediaUrl,
@@ -1611,6 +1650,7 @@ export class JobQueueManager extends EventEmitter {
         signal,
         onProgress: (progress) => {
           job.progress = progress;
+          count(progress.bytesDone);
           this.emitJob(job);
         },
         onFilename: (filename) => {
@@ -1632,6 +1672,7 @@ export class JobQueueManager extends EventEmitter {
     stagingDir: string,
     signal: AbortSignal,
     overrideFilename?: string,
+    onBytes?: (bytesDone: number) => void,
   ): Promise<void> {
     return new Promise((resolve, reject) => {
       if (signal.aborted) {
@@ -1666,6 +1707,7 @@ export class JobQueueManager extends EventEmitter {
           const progress = parseAria2ProgressLine(line);
           if (progress) {
             job.progress = progress;
+            onBytes?.(progress.bytesDone);
             this.emitJob(job);
             continue;
           }
