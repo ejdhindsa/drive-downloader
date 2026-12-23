@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Send to Drive Downloader",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Send links, pages and browser downloads to your own Drive Downloader server.",
   "icons": {
     "192": "icons/icon-192.png"
@@ -30,6 +30,7 @@
     "cookies",
     "downloads",
     "notifications",
+    "scripting",
     "storage"
   ],
   "optional_host_permissions": [
