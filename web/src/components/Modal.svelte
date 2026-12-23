@@ -86,7 +86,7 @@
   }
 
   dialog::backdrop {
-    background: color-mix(in oklch, var(--uw-bg-canvas) 68%, transparent);
+    background: color-mix(in srgb, var(--uw-bg-canvas) 68%, transparent);
     backdrop-filter: blur(4px);
   }
 
