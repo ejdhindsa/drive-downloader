@@ -5,7 +5,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AppConfig } from '../config';
 import {
-  AUTO_RETRY_DELAYS_MS,
   DEFAULT_MAX_CONCURRENT_UPLOADS,
   GIB,
   MIB,
@@ -234,6 +233,7 @@ function mergeExecutionHeaders(
 
 const MAX_EXPANDED_ITEMS = 200;
 
+const AUTO_RETRY_DELAYS_MS = [10_000, 30_000, 2 * 60_000, 5 * 60_000, 15 * 60_000];
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 const JOB_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
