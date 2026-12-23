@@ -5,6 +5,7 @@
   import { transferStore } from '../stores/transferStore.svelte';
   import BookmarkletModal from './BookmarkletModal.svelte';
   import Fox from './Fox.svelte';
+  import HistoryModal from './HistoryModal.svelte';
   import SettingsModal from './SettingsModal.svelte';
   import StatsModal from './StatsModal.svelte';
   import TelemetryBar from './TelemetryBar.svelte';
@@ -24,6 +25,7 @@
   let bookmarkletOpen = $state(false);
   let settingsOpen = $state(false);
   let statsOpen = $state(false);
+  let historyOpen = $state(false);
 
   $effect(() => {
     transferStore.setTelemetryOpen(telemetryOpen);
@@ -172,6 +174,8 @@
         </button>
       {/if}
 
+      <button type="button" class="action-btn" onclick={() => (historyOpen = true)}>History</button>
+
       <button type="button" class="action-btn" onclick={() => (statsOpen = true)}>Stats</button>
 
       <button type="button" class="action-btn" onclick={() => (settingsOpen = true)}>
@@ -183,6 +187,7 @@
   <TelemetryBar open={telemetryOpen} />
 </header>
 
+<HistoryModal open={historyOpen} onClose={() => (historyOpen = false)} />
 <StatsModal open={statsOpen} onClose={() => (statsOpen = false)} />
 <SettingsModal open={settingsOpen} onClose={() => (settingsOpen = false)} />
 <BookmarkletModal open={bookmarkletOpen} onClose={() => (bookmarkletOpen = false)} />
