@@ -240,8 +240,10 @@ function runCommand(
 
     const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     const abortHandle = attachAbortKill(child, signal);
+    let outputTail = '';
 
     const handleChunk = (data: Buffer) => {
+      outputTail = (outputTail + data.toString('utf8')).slice(-4000);
       const lines = data.toString('utf8').split(/\r?\n/).filter(Boolean);
       for (const line of lines.slice(-5)) {
         onLog(line);
@@ -265,10 +267,18 @@ function runCommand(
       if (code === 0) {
         resolve();
       } else {
-        reject(new Error(`${cmd} exited with code ${code ?? 'unknown'}`));
+        reject(describeExtractFailure(cmd, code, outputTail));
       }
     });
   });
+}
+
+function describeExtractFailure(cmd: string, code: number | null, output: string): Error {
+  if (/(?:wrong|incorrect|enter|unable to get) password|encrypted|passphrase/i.test(output)) {
+    return new Error('Wrong password, or the archive needs one');
+  }
+  if (/no space left|not enough space/i.test(output)) return new Error('No space left on device');
+  return new Error(`The archive is damaged (${path.basename(cmd)} exited with code ${code ?? 'unknown'})`);
 }
 
 function runCommandCapture(
@@ -324,8 +334,8 @@ function runCommandCapture(
       if (code === 0) {
         resolve(Buffer.concat(stdoutChunks).toString('utf8'));
       } else {
-        const errTail = Buffer.concat(stderrChunks).toString('utf8').trim();
-        reject(new Error(errTail || `${cmd} exited with code ${code ?? 'unknown'}`));
+        const output = Buffer.concat([...stdoutChunks.slice(-1), ...stderrChunks]).toString('utf8');
+        reject(describeExtractFailure(cmd, code, output));
       }
     });
   });
