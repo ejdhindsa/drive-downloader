@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { cancelJob, deleteJob, pauseJob, prioritizeJob, resumeJob, retryJob } from '../api/client';
+  import {
+    cancelJob,
+    deleteJob,
+    pauseJob,
+    prioritizeJob,
+    restoreJobs,
+    resumeJob,
+    retryJob,
+  } from '../api/client';
   import type { Job } from '../api/types';
   import { toasts } from '../stores/toasts.svelte';
   import { formatBytes, formatDuration, formatEta, formatSpeed, formatStartTime } from '../utils/format';
@@ -121,7 +129,12 @@
       } else if (action === 'retry') {
         await retryJob(job.id);
       } else {
-        await deleteJob(job.id);
+        const { id } = job;
+        await deleteJob(id);
+        toasts.push('info', `Removed "${title}".`, {
+          label: 'Undo',
+          run: () => restoreJobs([id]),
+        });
       }
     } catch (err) {
       toasts.push('danger', err instanceof Error ? err.message : `Failed to ${action} job`);

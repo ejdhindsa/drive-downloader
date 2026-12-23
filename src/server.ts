@@ -332,8 +332,13 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
   });
 
   app.delete('/api/jobs', async () => {
-    const removed = await queue.clearFinished();
-    return { removed };
+    const ids = await queue.clearFinished();
+    return { removed: ids.length, ids };
+  });
+
+  app.post<{ Body: { ids?: string[] } }>('/api/jobs/restore', async (request) => {
+    const ids = Array.isArray(request.body?.ids) ? request.body.ids.map(String) : [];
+    return { restored: await queue.restoreJobs(ids) };
   });
 
   const handleMediaRefresh = async (_request: unknown, reply: { code: (s: number) => { send: (b: unknown) => unknown } }) => {

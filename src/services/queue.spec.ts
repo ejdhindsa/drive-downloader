@@ -449,7 +449,7 @@ describe('JobQueueManager concurrency, cancellation, retry, and redaction', () =
       await queue.deleteJob(job1.id);
       await expect(fs.stat(path.join(config.stagingDir, job1.id))).rejects.toThrow(/ENOENT/);
 
-      expect(await queue.clearFinished()).toBe(1);
+      expect(await queue.clearFinished()).toEqual([job2.id]);
       await expect(fs.stat(path.join(config.stagingDir, job2.id))).rejects.toThrow(/ENOENT/);
 
       const started = deferred<void>();
@@ -599,7 +599,7 @@ describe('JobQueueManager concurrency, cancellation, retry, and redaction', () =
       });
 
       expect(await fs.readFile(path.join(seenDirs[0], 'movie.mkv.aria2'), 'utf8')).toBe('partial-state');
-      expect(await queue.clearFinished()).toBe(0);
+      expect(await queue.clearFinished()).toEqual([]);
 
       await queue.resumeJob(job.id);
       await secondStarted.promise;

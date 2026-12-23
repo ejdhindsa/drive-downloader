@@ -151,11 +151,16 @@ export async function deleteJob(id: string): Promise<void> {
   });
 }
 
-export async function clearFinishedJobs(): Promise<number> {
-  const data = await requestJson<{ removed: number }>('/api/jobs', {
-    method: 'DELETE',
+export async function clearFinishedJobs(): Promise<string[]> {
+  return (await requestJson<{ ids: string[] }>('/api/jobs', { method: 'DELETE' })).ids;
+}
+
+export async function restoreJobs(ids: string[]): Promise<void> {
+  await requestJson('/api/jobs/restore', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
   });
-  return data.removed ?? 0;
 }
 
 export function triggerMediaRefresh(): Promise<RefreshResponse> {

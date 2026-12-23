@@ -306,6 +306,28 @@ describe('media renaming', () => {
   });
 });
 
+describe('undoing a removal', () => {
+  it('restores removed and cleared jobs in their original order', async () => {
+    harness = await createQueueHarness();
+    const ids: string[] = [];
+    for (const n of [1, 2, 3]) {
+      const [job] = await harness.enqueue({ urls: [`https://93.184.216.34/${n}.bin`] });
+      await harness.waitForStatus(job.id, 'completed');
+      ids.unshift(job.id);
+    }
+    const listed = () => harness.queue.listJobs().map((j) => j.id);
+
+    await harness.queue.deleteJob(ids[1]);
+    expect(listed()).toEqual([ids[0], ids[2]]);
+    expect(await harness.queue.restoreJobs([ids[1]])).toBe(1);
+    expect(listed()).toEqual(ids);
+
+    expect(await harness.queue.restoreJobs(await harness.queue.clearFinished())).toBe(3);
+    expect(listed()).toEqual(ids);
+    expect(await harness.queue.restoreJobs(ids)).toBe(0);
+  });
+});
+
 describe('the step a job stopped at', () => {
   it('records a download failure and an upload failure separately', async () => {
     harness = await createQueueHarness();
