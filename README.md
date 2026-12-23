@@ -1,32 +1,108 @@
 # Drive Downloader
 
-Self-hosted URL-to-Google-Drive web application built with TypeScript, Fastify, Svelte 5, `aria2c`, `yt-dlp`, `7zip`, and `rclone`.
+Paste a link, pick a folder, and the file lands in Google Drive. Self-hosted, built with TypeScript, Fastify, Svelte 5, `aria2c`, `yt-dlp`, `7zip` and `rclone`.
+
+## How it works
+
+- **Staged mode (default)** downloads with `aria2c` over 16 connections, optionally extracts archives, then moves the result to Drive with `rclone move`.
+- **Direct mode** streams into Drive with `rclone copyurl` and uses no disk on the server.
 
 ## Features
 
-- **Staged High-Speed Mode (default):** Downloads via `aria2c -x 16 -s 16` into `/tmp/staging/<jobId>`, optionally auto-extracts single or multi-part archives (`.zip`, `.7z`, `.tar.*`, `.rar` with optional volatile archive password), moves the result straight to `gdrive:Media/...` with `rclone move`, and cleans up local staging files.
-- **Direct Stream Mode:** Streams directly into Google Drive via `rclone copyurl` in memory without touching local disk.
-- **Built-in No-API-Key Hoster Resolvers:** Resolves Pixeldrain (files & lists), public Google Drive links (anonymous HTTP download without linking source IDs to your Google account), Gofile folders, MediaFire, Dropbox, GitHub Releases, Hugging Face, Archive.org, Buzzheavier, and best-effort 1fichier links.
-- **Webpage Link Scanner, Inspect & Pick, & Bookmarklets:** Inspects open Apache/Nginx/Caddy directory indexes and link-list pages, lets you filter, rename per item, and selectively queue links, and provides draggable browser bookmarklets (`/?inspect=...` and `#links=...`).
-- **`yt-dlp` Video & Audio Integration:** Inspects playlists/videos and downloads via `yt-dlp` + `ffmpeg` with `Best MP4`, `1080p`, `720p`, `Audio MP3`, and `Audio M4A` presets.
-- **Queue & Conflict Controls:** Persistent queue history (`/app/data/jobs.json`), pause/resume, priority queueing, bulk retry/cancel, search/filter, DevTools "Copy as cURL" import, and conflict policies (`skip`, `rename`, `overwrite`).
-- **Multi-Target Media Refresh:** Triggers `rclone rc vfs/refresh`, Jellyfin `/Library/Refresh`, Audiobookshelf library scans, and an SSRF-validated post-upload webhook (`POST_UPLOAD_WEBHOOK_URL`).
-- **Inactivity-Gated Notifications & Live Tab Progress:** Live browser tab progress (`(2) 64% — Drive Downloader`), opt-in Browser Notifications, and optional Discord / ntfy / Telegram webhooks gated by `NOTIFY_INACTIVE_SECONDS` (default 300s) so alerts only fire while you are away.
-- **PWA & Mobile Share Target:** Installable web app (`manifest.webmanifest`) with `share_target` support pointing to `/?inspect=...`.
-- **Hardened:** SSRF protection (blocks private/loopback/link-local IPv4 & IPv6 + DNS rebinding checks), path/filename/header sanitization, SHA-256 CSP, CSRF Origin/Referer checks, volatile in-memory secrets, and non-root execution (`PUID`/`PGID`).
+### Links
 
-## Local Development
+- **Hoster links without API keys:** Pixeldrain, public Google Drive files, Gofile, MediaFire, Dropbox, GitHub Releases, Hugging Face, Archive.org, Buzzheavier and, on a best-effort basis, 1fichier.
+- **Folder links:** a Gofile folder, a GitHub release or a YouTube playlist becomes one transfer per file. Archive parts stay together. Use Inspect to pick files instead.
+- **Inspect and pick:** scans a page or folder, then lets you filter, rename and choose.
+- **Duplicate check:** warns about links you already queued or downloaded, and checks Drive before downloading instead of after.
+- **Checksums:** checks a hash you paste, and the hashes that GitHub, Archive.org and Pixeldrain publish.
+- **Headers:** paste a DevTools "Copy as cURL" command. Credentials are dropped when a link redirects to another host.
+
+### Video and audio
+
+- `yt-dlp` presets up to 4K, plus MP3, M4A and Opus.
+- Subtitles, chapters, cover art and sponsor removal.
+- **Settings, yt-dlp** updates `yt-dlp` without rebuilding the image, and takes a `cookies.txt` for sites that turn servers away.
+
+### Queue
+
+- Pause, resume, reorder, schedule a start time, and undo a removal.
+- Temporary failures retry up to five times: after 10s, 30s, 2m, 5m and 15m.
+- Transfers continue where they stopped after a restart. Jobs that used a login header or archive password are the exception, because those are never saved.
+- Downloads and uploads have separate limits.
+- Failures are explained in plain language, with a next step.
+
+### Library
+
+- **Rename for Jellyfin:** `Dune.2021.2160p.mkv` becomes `Dune (2021)/Dune (2021).mkv`. With a TMDB key, titles and episode names come from TMDB.
+- Refreshes Jellyfin, Audiobookshelf and the `rclone` VFS cache, and can call a webhook.
+- **Open in Drive** on every finished transfer. It never changes who can see the file.
+
+### Interface
+
+- Destination presets, a phone layout with swipes, and an installable web app.
+- Themes: Light, Dark, Auto and BlackFox.
+- Lifetime stats, optional sounds and confetti, narrated logs, and a fox.
+- Discord, ntfy, Telegram and browser notifications that stay quiet while you are active.
+
+## Command line
+
+`cli/drivedl.mjs` needs only Node 22. Create a token under **Settings, API tokens**, then:
 
 ```bash
-npm install
-npm --prefix web install
-npm test
-npm run build:all
+npm install --global .
 ```
 
-## VPS Deployment Overview
+```bash
+drivedl login
+```
 
-1. Clone this repository to `~/drive-downloader` on your server.
-2. Copy `.env.example` to `.env`, set `PUID`/`PGID`, and configure optional media refresh or notification variables (`DISCORD_WEBHOOK_URL`, `NTFY_URL`, `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`, `AUDIOBOOKSHELF_*`, `POST_UPLOAD_WEBHOOK_URL`, `NOTIFY_INACTIVE_SECONDS`).
-3. Create `data/` and `staging/` directories and run `docker compose up -d --build`.
-4. Point your reverse proxy (e.g., Caddy using `Caddyfile.snippet` + `caddy hash-password`) and/or tunnel to `drive-downloader:3000`, and protect the endpoint with authentication (such as reverse-proxy basic auth and/or an identity-aware access policy).
+```bash
+drivedl add https://example.com/film.mkv --preset Movies --watch
+```
+
+`drivedl help` lists everything else.
+
+## Browser extension
+
+`extension/` works in Chrome, Edge, Brave and Firefox. It sends links from the right-click menu, and can hand over a download that needed a captcha or a login: you pass the check in your browser, and the server continues with that session. See [extension/README.md](extension/README.md).
+
+## Deploy
+
+1. Clone the repository on your server.
+2. Copy `.env.example` to `.env`. Set `PUID`, `PGID` and `RCLONE_HOST_CONFIG_DIR`.
+3. Create `data/` and `staging/`, then run `docker compose up -d --build`.
+4. Put a reverse proxy with a login in front of port 3000. `Caddyfile.snippet` is a working example.
+
+The app has no login of its own, so never expose it directly. The one exception is `/api/ext/*`, used by the command line tool and the extension: the app requires an API token on every request there, so the proxy can let it through.
+
+`data/` holds the queue, history, presets and token hashes in SQLite. An existing `jobs.json` is imported on first start and kept as `jobs.json.migrated`.
+
+## Develop
+
+Needs Node 22.13 or newer.
+
+```bash
+npm install && npm --prefix web install
+```
+
+```bash
+npm run dev
+```
+
+```bash
+npm test
+```
+
+## Security
+
+- Private, loopback and link-local addresses are blocked for every link and redirect the app follows. DNS is checked before each request, not pinned, so do not treat this as a defence against a hostile DNS server. `aria2c`, `yt-dlp` and `rclone` do their own lookups.
+- Archives are checked for path traversal, symlinks and compression bombs before anything is uploaded.
+- Login headers and archive passwords stay in memory. API tokens are stored as hashes.
+- The container runs as a normal user.
+
+## Credits
+
+Built by Ekamjot Singh with [Claude](https://claude.com/claude-code), Anthropic's AI assistant, which helped write and test the code.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
