@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { prefs, setPref } from '../stores/prefs.svelte';
+  import { type LogVoice, prefs, setPref } from '../stores/prefs.svelte';
+  import { LOG_VOICES } from '../utils/logVoices';
   import Modal from './Modal.svelte';
   import ThemePicker from './ThemePicker.svelte';
   import ToggleRow from './ToggleRow.svelte';
@@ -24,6 +25,20 @@
       checked={prefs.fox}
       onChange={(on) => setPref('fox', on)}
     />
+    <label class="settings-row">
+      <span>
+        <strong>Log voice</strong>
+        <small>Who narrates the job logs. Copied logs stay plain.</small>
+      </span>
+      <select
+        value={prefs.logVoice}
+        onchange={(event) => setPref('logVoice', event.currentTarget.value as LogVoice)}
+      >
+        {#each LOG_VOICES as voice (voice.id)}
+          <option value={voice.id}>{voice.label}</option>
+        {/each}
+      </select>
+    </label>
   </section>
   <YtDlpSettings />
   <ApiTokenSettings />

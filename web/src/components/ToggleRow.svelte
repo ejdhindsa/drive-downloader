@@ -27,12 +27,6 @@
     cursor: pointer;
   }
 
-  small {
-    display: block;
-    color: var(--uw-fg-muted);
-    font-size: var(--uw-font-size-xs);
-  }
-
   input {
     width: 1.25rem;
     height: 1.25rem;
