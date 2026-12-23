@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { enqueueJobs, inspectUrls } from '../api/client';
+  import { DuplicateTransferError, enqueueJobs, inspectUrls } from '../api/client';
   import type {
     ConflictPolicy,
+    CreateJobsPayload,
     CustomHeader,
+    DuplicateMatch,
     InspectResponse,
     JobSource,
     TransferMode,
@@ -13,6 +15,7 @@
   import { looksLikeCurlCommand, parseCurlCommand } from '../utils/curlParser';
   import { formatBytes } from '../utils/format';
   import { suggestMediaDestination } from '../utils/mediaHints';
+  import DuplicatesModal from './DuplicatesModal.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
   import HeadersEditor from './HeadersEditor.svelte';
   import LinkPickerModal from './LinkPickerModal.svelte';
@@ -47,6 +50,10 @@
   let inspecting = $state(false);
   let inspectResult = $state<InspectResponse | null>(null);
   let pickerOpen = $state(false);
+  let duplicatePrompt = $state<{
+    payload: CreateJobsPayload;
+    duplicates: DuplicateMatch[];
+  } | null>(null);
 
   let deepLinkHandled = false;
 
@@ -311,52 +318,40 @@
     }
   }
 
-  async function handleQueueSelected(
-    selected: Array<{ url: string; customFilename?: string; source?: JobSource }>,
-  ) {
-    if (selected.length === 0) return;
+  function basePayload(urls: string[]): CreateJobsPayload {
+    return {
+      urls,
+      folder: topFolder,
+      existingSubfolder: nestedSubfolder,
+      newSubfolder: newSubfolder.trim(),
+      mode,
+      conflictPolicy,
+      ytDlpFormat: !isDirect && (hasVideoPlatformUrl || showAdvanced) ? ytDlpFormat : undefined,
+      autoExtract: isDirect ? false : autoExtract,
+      archivePassword: !isDirect && autoExtract && archivePassword ? archivePassword : undefined,
+      autoRefreshJellyfin: transferStore.hasMediaRefresh ? autoRefreshJellyfin : false,
+      headers: isDirect
+        ? []
+        : headers
+            .map((h) => ({ name: h.name.trim(), value: h.value.trim() }))
+            .filter((h) => h.name || h.value),
+      startAt: startAt ? new Date(startAt).toISOString() : undefined,
+    };
+  }
+
+  async function queueTransfers(payload: CreateJobsPayload) {
     if (!topFolder) {
       toasts.push('danger', 'Select or create a destination Drive folder inside Media/.');
       return;
     }
-
-    const activeHeaders = isDirect
-      ? []
-      : headers
-          .map((h) => ({ name: h.name.trim(), value: h.value.trim() }))
-          .filter((h) => h.name || h.value);
-
-    const customFilenames: Record<string, string> = {};
-    const sources: Record<string, JobSource> = {};
-    for (const item of selected) {
-      if (item.source) sources[item.url] = item.source;
-      if (item.customFilename) {
-        customFilenames[item.url] = item.customFilename;
-      }
-    }
-
     submitting = true;
     try {
-      const jobs = await enqueueJobs({
-        urls: selected.map((s) => s.url),
-        customFilenames: Object.keys(customFilenames).length > 0 ? customFilenames : undefined,
-        sources,
-        folder: topFolder,
-        existingSubfolder: nestedSubfolder,
-        newSubfolder: newSubfolder.trim(),
-        mode,
-        conflictPolicy,
-        ytDlpFormat: !isDirect && (hasVideoPlatformUrl || showAdvanced) ? ytDlpFormat : undefined,
-        autoExtract: isDirect ? false : autoExtract,
-        archivePassword: !isDirect && autoExtract && archivePassword ? archivePassword : undefined,
-        autoRefreshJellyfin: transferStore.hasMediaRefresh ? autoRefreshJellyfin : false,
-        headers: activeHeaders,
-        startAt: startAt ? new Date(startAt).toISOString() : undefined,
-      });
-
+      const jobs = await enqueueJobs(payload);
       pickerOpen = false;
+      duplicatePrompt = null;
       rawUrls = '';
       customFilename = '';
+      checksum = '';
       archivePassword = '';
       inspectResult = null;
       toasts.push(
@@ -364,10 +359,39 @@
         `Queued ${jobs.length} ${jobs.length === 1 ? 'transfer' : 'transfers'}.`,
       );
     } catch (err) {
-      toasts.push('danger', err instanceof Error ? err.message : 'Failed to queue download');
+      if (err instanceof DuplicateTransferError) {
+        duplicatePrompt = { payload, duplicates: err.duplicates };
+      } else {
+        toasts.push('danger', err instanceof Error ? err.message : 'Failed to queue download');
+      }
     } finally {
       submitting = false;
     }
+  }
+
+  function queueWithoutDuplicates() {
+    if (!duplicatePrompt) return;
+    const { payload, duplicates } = duplicatePrompt;
+    const known = new Set(duplicates.map((d) => d.url));
+    const isKnown = (url: string) => known.has(url) || known.has(new URL(url).toString());
+    void queueTransfers({ ...payload, urls: payload.urls.filter((url) => !isKnown(url)) });
+  }
+
+  async function handleQueueSelected(
+    selected: Array<{ url: string; customFilename?: string; source?: JobSource }>,
+  ) {
+    if (selected.length === 0) return;
+    const customFilenames: Record<string, string> = {};
+    const sources: Record<string, JobSource> = {};
+    for (const item of selected) {
+      if (item.source) sources[item.url] = item.source;
+      if (item.customFilename) customFilenames[item.url] = item.customFilename;
+    }
+    await queueTransfers({
+      ...basePayload(selected.map((item) => item.url)),
+      customFilenames,
+      sources,
+    });
   }
 
   $effect(() => {
@@ -419,50 +443,11 @@
       toasts.push('danger', 'Paste at least one http:// or https:// URL.');
       return;
     }
-    if (!topFolder) {
-      toasts.push('danger', 'Select or create a destination Drive folder inside Media/.');
-      return;
-    }
-
-    const activeHeaders = isDirect
-      ? []
-      : headers
-          .map((h) => ({ name: h.name.trim(), value: h.value.trim() }))
-          .filter((h) => h.name || h.value);
-
-    submitting = true;
-    try {
-      const jobs = await enqueueJobs({
-        urls: parsedUrls,
-        folder: topFolder,
-        existingSubfolder: nestedSubfolder,
-        newSubfolder: newSubfolder.trim(),
-        customFilename: isBatch ? '' : customFilename.trim(),
-        mode,
-        conflictPolicy,
-        ytDlpFormat: !isDirect && (hasVideoPlatformUrl || showAdvanced) ? ytDlpFormat : undefined,
-        autoExtract: isDirect ? false : autoExtract,
-        archivePassword: !isDirect && autoExtract && archivePassword ? archivePassword : undefined,
-        autoRefreshJellyfin: transferStore.hasMediaRefresh ? autoRefreshJellyfin : false,
-        headers: activeHeaders,
-        checksum: !isBatch && !isDirect && checksum.trim() ? checksum.trim() : undefined,
-        startAt: startAt ? new Date(startAt).toISOString() : undefined,
-      });
-
-      rawUrls = '';
-      customFilename = '';
-      checksum = '';
-      archivePassword = '';
-      inspectResult = null;
-      toasts.push(
-        'success',
-        `Queued ${jobs.length} ${jobs.length === 1 ? 'transfer' : 'transfers'}.`,
-      );
-    } catch (err) {
-      toasts.push('danger', err instanceof Error ? err.message : 'Failed to queue download');
-    } finally {
-      submitting = false;
-    }
+    await queueTransfers({
+      ...basePayload(parsedUrls),
+      customFilename: isBatch ? '' : customFilename.trim(),
+      checksum: !isBatch && !isDirect && checksum.trim() ? checksum.trim() : undefined,
+    });
   }
 </script>
 
@@ -926,6 +911,16 @@
     </div>
   </form>
 </section>
+
+<DuplicatesModal
+  duplicates={duplicatePrompt?.duplicates ?? []}
+  totalUrls={duplicatePrompt?.payload.urls.length ?? 0}
+  busy={submitting}
+  onClose={() => (duplicatePrompt = null)}
+  onSkip={queueWithoutDuplicates}
+  onDownloadAgain={() =>
+    duplicatePrompt && queueTransfers({ ...duplicatePrompt.payload, allowDuplicates: true })}
+/>
 
 <LinkPickerModal
   open={pickerOpen}

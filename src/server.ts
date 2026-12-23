@@ -12,7 +12,7 @@ import {
 } from './middleware/http-security';
 import { hasAnyMediaRefreshTarget, refreshMediaTargets } from './services/media-refresh';
 import { hasConfiguredNotificationChannel } from './services/notifications';
-import { JobQueueManager } from './services/queue';
+import { DuplicateTransferError, JobQueueManager } from './services/queue';
 import { createDriveDirectory, listDriveDirectories } from './services/rclone';
 import { JobStore, verifyWritableDirectory } from './services/store';
 import { SystemStatsCollector } from './services/system-stats';
@@ -172,6 +172,9 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
       const jobs = await queue.enqueueJobs(request.body);
       return reply.code(201).send({ jobs });
     } catch (err) {
+      if (err instanceof DuplicateTransferError) {
+        return reply.code(409).send({ error: err.message, duplicates: err.duplicates });
+      }
       return reply.code(400).send({ error: (err as Error).message });
     }
   });

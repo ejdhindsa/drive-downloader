@@ -11,6 +11,19 @@ const MIGRATIONS = [
      data TEXT NOT NULL
    );
    CREATE INDEX jobs_position ON jobs (position);`,
+  `CREATE TABLE transfers (
+     id TEXT PRIMARY KEY,
+     url TEXT NOT NULL,
+     source_url TEXT,
+     filename TEXT NOT NULL,
+     destination TEXT NOT NULL,
+     hoster TEXT NOT NULL,
+     bytes INTEGER NOT NULL,
+     download_ms INTEGER NOT NULL,
+     finished_at TEXT NOT NULL
+   );
+   CREATE INDEX transfers_url ON transfers (url);
+   CREATE INDEX transfers_source_url ON transfers (source_url);`,
 ];
 
 const openDatabases = new Map<string, { db: DatabaseSync; refs: number }>();

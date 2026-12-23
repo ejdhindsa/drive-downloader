@@ -25,3 +25,36 @@ pre,
   outline: 2px solid var(--uw-focus-ring);
   outline-offset: 2px;
 }
+
+button.primary,
+button.secondary {
+  border: 1px solid var(--uw-border-default);
+  background: var(--uw-bg-subtle);
+  color: var(--uw-fg-default);
+  border-radius: var(--uw-radius-md);
+  padding: var(--uw-space-2) var(--uw-space-4);
+  font-family: var(--uw-font-sans);
+  font-size: var(--uw-font-size-xs);
+  font-weight: var(--uw-font-weight-semibold);
+  cursor: pointer;
+}
+
+button.primary {
+  border-color: transparent;
+  background: var(--uw-brand-solid);
+  color: var(--uw-brand-on-solid);
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--uw-brand-solid-hover);
+}
+
+button.secondary:hover:not(:disabled) {
+  background: var(--uw-bg-surface-hover);
+}
+
+button.primary:disabled,
+button.secondary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

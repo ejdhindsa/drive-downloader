@@ -15,6 +15,7 @@ import type {
   CreateJobsRequest,
   CustomHeader,
   DiskStatus,
+  DuplicateMatch,
   Job,
   JobProgress,
   JobSource,
@@ -37,18 +38,21 @@ import {
 import { createResolverRegistry, type ResolverRegistry } from '../resolvers/registry';
 import type { ResolverContext } from '../resolvers/types';
 import {
+  detectArchiveFormat,
   extractArchive,
   groupMultipartUrls,
   type MultipartGroup,
   pickEntryArchiveFile,
   sanitizeArchivePassword,
 } from './extractor';
+import { TransferHistory } from './history';
 import { describeJobError } from './job-errors';
 import { refreshMediaTargets } from './media-refresh';
 import { ClientPresenceTracker, dispatchJobNotification } from './notifications';
 import {
   assertNoSkippedFiles,
   listRemainingFiles,
+  listRemoteFileNames,
   runRcloneCopyUrl,
   runRcloneMove,
 } from './rclone';
@@ -236,9 +240,20 @@ function sanitizeStartAt(raw: string | undefined): string | undefined {
   return new Date(time).toISOString();
 }
 
+export class DuplicateTransferError extends Error {
+  constructor(readonly duplicates: DuplicateMatch[]) {
+    super(
+      duplicates.length === 1
+        ? `"${duplicates[0].filename}" is already ${duplicates[0].state === 'active' ? 'in the queue' : 'downloaded'}`
+        : `${duplicates.length} links are already queued or downloaded`,
+    );
+  }
+}
+
 export class JobQueueManager extends EventEmitter {
   private readonly config: AppConfig;
   private readonly store: JobStore;
+  private history: TransferHistory | null = null;
   private readonly resolverRegistry: ResolverRegistry;
   private jobs: Job[] = [];
   private readonly activeControllers = new Map<string, AbortController>();
@@ -280,6 +295,7 @@ export class JobQueueManager extends EventEmitter {
   async init(): Promise<void> {
     await verifyWritableDirectory(this.config.stagingDir, 'STAGING_DIR');
     this.jobs = (await this.store.init()).map(redactJobForOutput);
+    this.history = new TransferHistory(this.config.dataDir);
     for (const job of this.jobs) {
       if (isActiveOrQueuedStatus(job.status)) await this.recoverInterruptedJob(job);
     }
@@ -368,7 +384,7 @@ export class JobQueueManager extends EventEmitter {
   }
 
   async enqueueJobs(req: CreateJobsRequest): Promise<Job[]> {
-    const urls = (req.urls ?? []).map((u) => u.trim()).filter(Boolean);
+    const urls = [...new Set((req.urls ?? []).map((u) => u.trim()).filter(Boolean))];
     if (urls.length === 0) {
       throw new Error('At least one URL is required');
     }
@@ -447,6 +463,11 @@ export class JobQueueManager extends EventEmitter {
       validatedUrls.push(parsed.toString());
     }
 
+    if (!req.allowDuplicates) {
+      const duplicates = validatedUrls.flatMap((url) => this.findDuplicate(url) ?? []);
+      if (duplicates.length > 0) throw new DuplicateTransferError(duplicates);
+    }
+
     const relDest = [folder, subfolder].filter(Boolean).join('/');
     const destinationRemote = `${this.config.rcloneRoot}/${relDest}`;
     const now = new Date().toISOString();
@@ -504,6 +525,25 @@ export class JobQueueManager extends EventEmitter {
     this.pumpQueue();
 
     return created.map(redactJobForOutput);
+  }
+
+  private findDuplicate(url: string): DuplicateMatch | undefined {
+    const active = this.jobs.find(
+      (job) =>
+        isUnfinishedStatus(job.status) &&
+        (job.url === url ||
+          job.partUrls?.includes(url) ||
+          Object.values(job.sources ?? {}).some((source) => source.url === url)),
+    );
+    if (active) {
+      return {
+        url,
+        state: 'active',
+        filename: active.resolvedFilename ?? url,
+        destination: active.destinationRemote,
+      };
+    }
+    return this.history?.findCompleted(url);
   }
 
   async cancelJob(id: string): Promise<Job> {
@@ -764,6 +804,7 @@ export class JobQueueManager extends EventEmitter {
     }
     await this.store.save(this.jobs);
     this.store.close();
+    this.history?.close();
   }
 
   private get maxUploads(): number {
@@ -982,6 +1023,7 @@ export class JobQueueManager extends EventEmitter {
           };
           job.finishedAt = new Date().toISOString();
           job.autoRetries = undefined;
+          this.history?.record(job);
           this.liveHeaders.delete(job.id);
           this.livePasswords.delete(job.id);
           this.appendLog(job, `Completed -> ${job.destinationRemote}`);
@@ -1147,6 +1189,8 @@ export class JobQueueManager extends EventEmitter {
     this.appendLog(job, `Starting rclone copyurl -> ${job.destinationRemote}`);
     this.emitJob(job, true);
 
+    await this.assertNotInDrive(job, job.customFilename || target.filename);
+    const startedAt = Date.now();
     await runRcloneCopyUrl(
       this.config,
       {
@@ -1172,6 +1216,17 @@ export class JobQueueManager extends EventEmitter {
         },
       },
     );
+    job.downloadMs = Date.now() - startedAt;
+    job.sizeBytes = job.progress.bytesTotal;
+  }
+
+  /** With the skip policy, find out before the download instead of after it. */
+  private async assertNotInDrive(job: Job, filename: string | undefined): Promise<void> {
+    if (!filename || (job.conflictPolicy ?? 'skip') !== 'skip') return;
+    const existing = await listRemoteFileNames(this.config, job.destinationRemote);
+    if (existing.has(filename)) {
+      throw new Error(`"${filename}" already exists at ${job.destinationRemote}`);
+    }
   }
 
   private async executeStagedTransfer(
@@ -1229,6 +1284,7 @@ export class JobQueueManager extends EventEmitter {
       this.appendLog(job, `Using proxy: ${redactProxyUrl(this.config.downloadProxy)}`);
     }
 
+    const downloadStartedAt = Date.now();
     for (let i = 0; i < urlsToDownload.length; i += 1) {
       job.status = 'resolving';
       job.phaseLabel = isMultiPart
@@ -1246,8 +1302,13 @@ export class JobQueueManager extends EventEmitter {
         job.resolvedFilename = target.filename;
       }
 
-      const partHeaders = headersForTarget(resolved.requestedUrl, target, executionHeaders);
       const partFilename = isMultiPart ? target.filename : job.customFilename || target.filename;
+      const willExtract = job.autoExtract && detectArchiveFormat(partFilename ?? '') !== null;
+      if (!isMultiPart && !willExtract && target.engine !== 'yt-dlp') {
+        await this.assertNotInDrive(job, partFilename);
+      }
+
+      const partHeaders = headersForTarget(resolved.requestedUrl, target, executionHeaders);
 
       if (target.engine === 'yt-dlp') {
         job.status = 'downloading';
@@ -1283,12 +1344,20 @@ export class JobQueueManager extends EventEmitter {
       }
     }
 
+    job.downloadMs = (job.downloadMs ?? 0) + (Date.now() - downloadStartedAt);
     const downloadedEntries = (await fs.readdir(jobStagingDir)).filter(
       (name) => !name.endsWith('.aria2'),
     );
     if (downloadedEntries.length === 0) {
       throw new Error('aria2c finished but no file was found in staging directory');
     }
+
+    let downloadedBytes = 0;
+    for (const file of downloadedEntries) {
+      const st = await fs.stat(path.join(jobStagingDir, file));
+      if (st.isFile()) downloadedBytes += st.size;
+    }
+    job.sizeBytes = downloadedBytes;
 
     const entryArchive = job.autoExtract ? pickEntryArchiveFile(downloadedEntries) : null;
     if (!isMultiPart) {
@@ -1300,12 +1369,6 @@ export class JobQueueManager extends EventEmitter {
       const archivePath = path.join(jobStagingDir, entryArchive);
       const extractDir = path.join(jobStagingDir, 'extracted');
       const postDownloadDisk = await this.getDiskStatus();
-
-      let totalArchiveSizeBytes = 0;
-      for (const file of downloadedEntries) {
-        const st = await fs.stat(path.join(jobStagingDir, file));
-        if (st.isFile()) totalArchiveSizeBytes += st.size;
-      }
 
       job.status = 'extracting';
       job.phaseLabel = isMultiPart
@@ -1338,7 +1401,7 @@ export class JobQueueManager extends EventEmitter {
           maxExtractBytes: this.config.maxExtractBytes,
           freeDiskBytes: postDownloadDisk.freeBytes,
           minFreeDiskBytes: this.config.minFreeDiskBytes,
-          totalArchiveSizeBytes,
+          totalArchiveSizeBytes: downloadedBytes,
           isMultiPart,
           password: this.livePasswords.get(job.id),
         },

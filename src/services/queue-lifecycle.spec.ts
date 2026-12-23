@@ -258,6 +258,34 @@ describe('checksums', () => {
   });
 });
 
+describe('duplicate detection', () => {
+  it('reports links that are queued or were downloaded, unless told to allow them', async () => {
+    harness = await createQueueHarness();
+    const [job] = await harness.enqueue({ urls: [URL_A] });
+    await expect(harness.enqueue({ urls: [URL_A] })).rejects.toMatchObject({
+      duplicates: [{ url: URL_A, state: 'active' }],
+    });
+
+    await harness.waitForStatus(job.id, 'completed');
+    await harness.queue.clearFinished();
+    await expect(harness.enqueue({ urls: [`${URL_A}#t=1`] })).rejects.toMatchObject({
+      duplicates: [{ state: 'completed', filename: 'a.bin', destination: 'gdrive:Media/Movies' }],
+    });
+
+    const again = await harness.enqueue({ urls: [URL_A, URL_A], allowDuplicates: true });
+    expect(again).toHaveLength(1);
+  });
+
+  it('checks Drive before downloading, not after', async () => {
+    harness = await createQueueHarness();
+    await fs.writeFile(path.join(harness.stubDir, 'remote-files'), 'a.bin\n');
+    const [job] = await harness.enqueue({ urls: [URL_A] });
+    const failed = await harness.waitForStatus(job.id, 'failed');
+    expect(failed.errorInfo?.code).toBe('already-exists');
+    expect(await harness.log('aria2c')).toBe('');
+  });
+});
+
 describe('the step a job stopped at', () => {
   it('records a download failure and an upload failure separately', async () => {
     harness = await createQueueHarness();

@@ -82,9 +82,19 @@ export interface Job {
   /** Set once files are ready, relative to the run folder: an interrupted upload skips the download. */
   uploadDir?: string;
   hasArchivePassword?: boolean;
+  sizeBytes?: number;
+  downloadMs?: number;
   checksum?: Checksum;
   createdAt: string;
   startedAt?: string;
+  finishedAt?: string;
+}
+
+export interface DuplicateMatch {
+  url: string;
+  state: 'active' | 'completed';
+  filename: string;
+  destination: string;
   finishedAt?: string;
 }
 
@@ -103,6 +113,8 @@ export interface CreateJobsRequest {
   /** ISO time to start at. Omit to start as soon as a slot is free. */
   startAt?: string;
   checksum?: string;
+  /** Queue links that are already in the queue or were downloaded before. */
+  allowDuplicates?: boolean;
   archivePassword?: string;
   autoRefreshJellyfin: boolean;
   headers?: CustomHeader[];

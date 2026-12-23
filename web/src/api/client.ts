@@ -2,6 +2,7 @@ import type {
   AppConfigResponse,
   CreateFolderResponse,
   CreateJobsPayload,
+  DuplicateMatch,
   FoldersResponse,
   InspectPayload,
   InspectResponse,
@@ -9,6 +10,15 @@ import type {
   RefreshResponse,
   SystemStatsResponse,
 } from './types';
+
+export class DuplicateTransferError extends Error {
+  constructor(
+    message: string,
+    readonly duplicates: DuplicateMatch[],
+  ) {
+    super(message);
+  }
+}
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -28,6 +38,9 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       typeof data === 'object' && data !== null && 'error' in data && typeof data.error === 'string'
         ? data.error
         : `Request failed (HTTP ${res.status})`;
+    if (res.status === 409 && typeof data === 'object' && data !== null && 'duplicates' in data) {
+      throw new DuplicateTransferError(errMsg, data.duplicates as DuplicateMatch[]);
+    }
     throw new Error(errMsg);
   }
 
