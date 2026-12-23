@@ -259,17 +259,23 @@ export async function resolveLocalCollisions(
   destRemoteDir: string,
   onLog: (line: string) => void,
 ): Promise<void> {
-  const existing = await listRemoteFileNames(config, destRemoteDir);
-  if (existing.size === 0) return;
+  const byFolder = new Map<string, string[]>();
+  for (const file of await listRemainingFiles(localDir)) {
+    const folder = path.dirname(file);
+    byFolder.set(folder, [...(byFolder.get(folder) ?? []), path.basename(file)]);
+  }
 
-  const entries = await fs.readdir(localDir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    if (!existing.has(entry.name)) continue;
-    const nextName = pickNonCollidingName(entry.name, existing);
-    existing.add(nextName);
-    await fs.rename(path.join(localDir, entry.name), path.join(localDir, nextName));
-    onLog(`Renamed colliding file "${entry.name}" -> "${nextName}"`);
+  for (const [folder, names] of byFolder) {
+    const remoteDir = folder === '.' ? destRemoteDir : `${destRemoteDir}/${folder}`;
+    const existing = await listRemoteFileNames(config, remoteDir);
+    const taken = new Set([...existing, ...names]);
+    for (const name of names) {
+      if (!existing.has(name)) continue;
+      const nextName = pickNonCollidingName(name, taken);
+      taken.add(nextName);
+      await fs.rename(path.join(localDir, folder, name), path.join(localDir, folder, nextName));
+      onLog(`Renamed colliding file "${name}" -> "${nextName}"`);
+    }
   }
 }
 

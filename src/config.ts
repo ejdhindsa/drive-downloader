@@ -26,6 +26,7 @@ export interface AppConfig {
   maxExtractBytes: number;
   downloadProxy: string;
   ytDlpCookiesFile?: string;
+  tmdbApiKey?: string;
   jellyfinUrl: string;
   jellyfinApiKey: string;
   rcloneRcUrl: string;
@@ -82,6 +83,7 @@ export function loadConfig(): AppConfig {
     maxExtractBytes: maxExtractGb * GIB,
     downloadProxy: validateProxyUrl(process.env.DOWNLOAD_PROXY),
     ytDlpCookiesFile: process.env.YTDLP_COOKIES_FILE?.trim() || '',
+    tmdbApiKey: process.env.TMDB_API_KEY?.trim() || '',
     jellyfinUrl: (process.env.JELLYFIN_URL?.trim() || '').replace(/\/+$/, ''),
     jellyfinApiKey: process.env.JELLYFIN_API_KEY?.trim() || '',
     rcloneRcUrl: (process.env.RCLONE_RC_URL?.trim() || '').replace(/\/+$/, ''),

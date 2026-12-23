@@ -81,6 +81,7 @@ export interface Job {
   ytDlpOptions?: YtDlpOptions;
   autoExtract: boolean;
   autoRefreshJellyfin: boolean;
+  renameMedia?: boolean;
   priority?: number;
   /** ISO time before which a queued job must not start: a scheduled start or a retry delay. */
   notBefore?: string;
@@ -135,6 +136,7 @@ export interface CreateJobsRequest {
   allowDuplicates?: boolean;
   archivePassword?: string;
   autoRefreshJellyfin: boolean;
+  renameMedia?: boolean;
   headers?: CustomHeader[];
 }
 

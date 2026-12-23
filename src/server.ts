@@ -11,6 +11,7 @@ import {
   registerHttpSecurity,
 } from './middleware/http-security';
 import { hasAnyMediaRefreshTarget, refreshMediaTargets } from './services/media-refresh';
+import { planMediaName } from './services/media-naming';
 import { hasConfiguredNotificationChannel } from './services/notifications';
 import { DuplicateTransferError, JobQueueManager } from './services/queue';
 import { createDriveDirectory, listDriveDirectories } from './services/rclone';
@@ -84,6 +85,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
       notificationsConfigured: hasConfiguredNotificationChannel(config),
       notifyInactiveSeconds:
         config.notifyInactiveSeconds ?? DEFAULT_NOTIFY_INACTIVE_SECONDS,
+      tmdbConfigured: Boolean(config.tmdbApiKey),
       proxyConfigured: Boolean(config.downloadProxy),
       ytDlpAvailable: (await getYtDlpBinary()) !== null,
       maxConcurrentJobs: config.maxConcurrentJobs,
@@ -203,6 +205,19 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
   app.delete('/api/ytdlp/cookies', async () => {
     await deleteYtDlpCookies();
     return { cookies: await hasYtDlpCookies() };
+  });
+
+  app.post<{ Body: { names?: string[] } }>('/api/media/preview', async (request) => {
+    const names = Array.isArray(request.body?.names) ? request.body.names.slice(0, 50) : [];
+    const lookup = queue.getMediaLookup();
+    return {
+      items: await Promise.all(
+        names.map(async (name) => ({
+          name: String(name),
+          ...(await planMediaName(String(name), { lookup })),
+        })),
+      ),
+    };
   });
 
   app.get('/api/jobs', async () => ({

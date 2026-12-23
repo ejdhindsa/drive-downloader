@@ -20,6 +20,7 @@
   import FolderBrowser from './FolderBrowser.svelte';
   import HeadersEditor from './HeadersEditor.svelte';
   import LinkPickerModal from './LinkPickerModal.svelte';
+  import MediaNamePreview from './MediaNamePreview.svelte';
   import YtDlpOptions from './YtDlpOptions.svelte';
 
   const ADVANCED_STORAGE_KEY = 'drive-downloader:composer-advanced';
@@ -46,6 +47,7 @@
   let autoExtract = $state(true);
   let archivePassword = $state('');
   let autoRefreshJellyfin = $state(true);
+  let renameMedia = $state(false);
   let headers = $state<CustomHeader[]>([]);
   let startAt = $state('');
   let checksum = $state('');
@@ -123,6 +125,20 @@
       Boolean(inspectResult?.items.some((item) => item.engine === 'yt-dlp')),
   );
   let ytDlpAvailable = $derived(transferStore.config?.ytDlpAvailable ?? false);
+
+  let previewNames = $derived(
+    (inspectResult?.items.map((item) => item.filename ?? '') ?? parsedUrls.map(filenameOf)).filter(
+      Boolean,
+    ),
+  );
+
+  function filenameOf(raw: string): string {
+    try {
+      return decodeURIComponent(new URL(raw).pathname.split('/').filter(Boolean).pop() ?? '');
+    } catch {
+      return '';
+    }
+  }
 
   let suggestion = $derived(suggestMediaDestination(parsedUrls, topFolders));
 
@@ -326,6 +342,7 @@
       autoExtract: isDirect ? false : autoExtract,
       archivePassword: !isDirect && autoExtract && archivePassword ? archivePassword : undefined,
       autoRefreshJellyfin: transferStore.hasMediaRefresh ? autoRefreshJellyfin : false,
+      renameMedia: !isDirect && renameMedia,
       headers: isDirect
         ? []
         : headers
@@ -833,6 +850,24 @@
                   placeholder="Leave empty for unencrypted archives"
                 />
               </div>
+            {/if}
+
+            <label class="switch-row" class:disabled={isDirect}>
+              <span class="switch-label">
+                <strong>Rename for Jellyfin</strong>
+                <small>
+                  {nestedSubfolder || newSubfolder.trim()
+                    ? 'Renames the files inside the folder you chose'
+                    : 'Makes "Title (Year)" and "Show/Season 01" folders'}
+                </small>
+              </span>
+              <span class="pill-toggle">
+                <input type="checkbox" bind:checked={renameMedia} disabled={isDirect} />
+                <span class="pill-track"><span class="pill-knob"></span></span>
+              </span>
+            </label>
+            {#if renameMedia && !isDirect}
+              <MediaNamePreview names={previewNames} />
             {/if}
 
             {#if transferStore.hasMediaRefresh}

@@ -71,6 +71,7 @@ export interface Job {
   ytDlpOptions?: YtDlpOptions;
   autoExtract: boolean;
   autoRefreshJellyfin: boolean;
+  renameMedia?: boolean;
   priority?: number;
   notBefore?: string;
   autoRetries?: number;
@@ -125,12 +126,19 @@ export interface AppConfigResponse {
   postUploadWebhookConfigured: boolean;
   notificationsConfigured: boolean;
   notifyInactiveSeconds: number;
+  tmdbConfigured: boolean;
   proxyConfigured: boolean;
   ytDlpAvailable: boolean;
   maxConcurrentJobs: number;
   minFreeDiskBytes: number;
   maxExtractBytes: number;
   disk: DiskStatus;
+}
+
+export interface MediaPreviewItem {
+  name: string;
+  path?: string;
+  source?: 'tmdb' | 'filename';
 }
 
 export interface YtDlpStatus {
@@ -179,6 +187,7 @@ export interface CreateJobsPayload {
   allowDuplicates?: boolean;
   archivePassword?: string;
   autoRefreshJellyfin: boolean;
+  renameMedia?: boolean;
   headers?: CustomHeader[];
 }
 
