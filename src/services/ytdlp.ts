@@ -2,17 +2,27 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { GIB, MIB } from '../consts';
 import { normalizeHosterFilename } from '../resolvers/hosters/helpers';
-import type { CustomHeader, JobProgress, ResolvedTarget, YtDlpFormat } from '../types';
+import type {
+  CustomHeader,
+  JobProgress,
+  ResolvedTarget,
+  YtDlpFormat,
+  YtDlpOptions,
+} from '../types';
 import { attachAbortKill } from '../utils/process';
 import { resolveBinary } from './extractor';
 import { withYtDlpCookies } from './ytdlp-cookies';
 
 export const VALID_YTDLP_FORMATS: readonly YtDlpFormat[] = [
+  'best',
   'best-mp4',
+  '2160p',
+  '1440p',
   '1080p',
   '720p',
   'audio-mp3',
   'audio-m4a',
+  'audio-opus',
 ];
 
 const MAX_PLAYLIST_ITEMS = 100;
@@ -37,6 +47,20 @@ export function sanitizeYtDlpFormat(raw: string | undefined): YtDlpFormat | unde
     return trimmed as YtDlpFormat;
   }
   throw new Error(`Invalid yt-dlp format preset: "${trimmed}"`);
+}
+
+export function sanitizeYtDlpOptions(raw: YtDlpOptions | undefined): YtDlpOptions | undefined {
+  if (!raw) return undefined;
+  const language = String(raw.subtitleLanguage ?? 'en').trim() || 'en';
+  if (raw.subtitles && !/^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/.test(language)) {
+    throw new Error('Subtitle language must be a code such as "en" or "pt-BR"');
+  }
+  const options: YtDlpOptions = {
+    ...(raw.subtitles ? { subtitles: true, subtitleLanguage: language } : {}),
+    ...(raw.metadata ? { metadata: true } : {}),
+    ...(raw.removeSponsors ? { removeSponsors: true } : {}),
+  };
+  return Object.keys(options).length > 0 ? options : undefined;
 }
 
 export async function detectYtDlpBinary(
@@ -176,10 +200,60 @@ function stripMediaExtension(filename: string): string {
   return filename.replace(/\.(?:mp4|mkv|webm|mp3|m4a|opus|flac|wav|mov|avi)$/i, '');
 }
 
+function upToHeight(height: number, container: 'mp4' | 'mkv'): string[] {
+  const preferred =
+    container === 'mp4' ? `bv*[height<=${height}][ext=mp4]+ba[ext=m4a]/` : '';
+  return [
+    '-f',
+    `${preferred}bv*[height<=${height}]+ba/b[height<=${height}]/b`,
+    '--merge-output-format',
+    container,
+  ];
+}
+
+function audioOnly(codec: 'mp3' | 'm4a' | 'opus'): string[] {
+  const selector = codec === 'm4a' ? 'bestaudio[ext=m4a]/bestaudio/best' : 'bestaudio/best';
+  return ['-f', selector, '-x', '--audio-format', codec, '--audio-quality', '0'];
+}
+
+// Sites rarely offer MP4 above 1080p, so the larger presets use MKV and accept any codec.
+const FORMAT_ARGS: Record<YtDlpFormat, string[]> = {
+  best: ['-f', 'bv*+ba/b', '--merge-output-format', 'mkv'],
+  'best-mp4': [
+    '-f',
+    'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b',
+    '--merge-output-format',
+    'mp4',
+  ],
+  '2160p': upToHeight(2160, 'mkv'),
+  '1440p': upToHeight(1440, 'mkv'),
+  '1080p': upToHeight(1080, 'mp4'),
+  '720p': upToHeight(720, 'mp4'),
+  'audio-mp3': audioOnly('mp3'),
+  'audio-m4a': audioOnly('m4a'),
+  'audio-opus': audioOnly('opus'),
+};
+
+function buildOptionArgs(options: YtDlpOptions = {}): string[] {
+  const args: string[] = [];
+  if (options.subtitles) {
+    const lang = options.subtitleLanguage ?? 'en';
+    // The upper-case region keeps "en-US" but skips machine translations such as "en-fr".
+    const langs = lang.includes('-') ? lang : `${lang},${lang}-[A-Z]{2}`;
+    args.push('--write-subs', '--write-auto-subs', '--sub-langs', langs, '--convert-subs', 'srt');
+  }
+  if (options.metadata) {
+    args.push('--embed-metadata', '--embed-chapters', '--embed-thumbnail');
+  }
+  if (options.removeSponsors) args.push('--sponsorblock-remove', 'sponsor');
+  return args;
+}
+
 export function buildYtDlpDownloadArgs(opts: {
   url: string;
   outputDir: string;
   format?: YtDlpFormat;
+  options?: YtDlpOptions;
   customFilename?: string;
   proxyUrl?: string;
   headers?: CustomHeader[];
@@ -197,49 +271,9 @@ export function buildYtDlpDownloadArgs(opts: {
   ];
 
   const stem = opts.customFilename ? stripMediaExtension(opts.customFilename.trim()) : '';
-  args.push('-o', stem ? `${stem}.%(ext)s` : '%(title).180B.%(ext)s');
+  args.push('-o', stem ? `${stem.replaceAll('%', '%%')}.%(ext)s` : '%(title).180B.%(ext)s');
 
-  switch (format) {
-    case '1080p':
-      args.push(
-        '-f',
-        'bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b',
-        '--merge-output-format',
-        'mp4',
-      );
-      break;
-    case '720p':
-      args.push(
-        '-f',
-        'bv*[height<=720][ext=mp4]+ba[ext=m4a]/bv*[height<=720]+ba/b[height<=720]/b',
-        '--merge-output-format',
-        'mp4',
-      );
-      break;
-    case 'audio-mp3':
-      args.push('-f', 'bestaudio/best', '-x', '--audio-format', 'mp3', '--audio-quality', '0');
-      break;
-    case 'audio-m4a':
-      args.push(
-        '-f',
-        'bestaudio[ext=m4a]/bestaudio/best',
-        '-x',
-        '--audio-format',
-        'm4a',
-        '--audio-quality',
-        '0',
-      );
-      break;
-    case 'best-mp4':
-    default:
-      args.push(
-        '-f',
-        'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b',
-        '--merge-output-format',
-        'mp4',
-      );
-      break;
-  }
+  args.push(...FORMAT_ARGS[format], ...buildOptionArgs(opts.options));
 
   if (opts.proxyUrl) {
     args.push('--proxy', opts.proxyUrl);
@@ -537,6 +571,7 @@ export async function runYtDlpDownload(
     url: string;
     outputDir: string;
     format?: YtDlpFormat;
+    options?: YtDlpOptions;
     customFilename?: string;
     proxyUrl?: string;
     headers?: CustomHeader[];
