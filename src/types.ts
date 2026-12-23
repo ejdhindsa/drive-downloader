@@ -67,6 +67,11 @@ export interface Job {
   errorInfo?: JobErrorInfo;
   /** The step that was running when the job failed, was cancelled or was paused. */
   stoppedAt?: JobStatus;
+  /** Staging subfolder of the current run, kept so an interrupted job continues where it stopped. */
+  stagingRun?: string;
+  /** Set once files are ready, relative to the run folder: an interrupted upload skips the download. */
+  uploadDir?: string;
+  hasArchivePassword?: boolean;
   createdAt: string;
   startedAt?: string;
   finishedAt?: string;

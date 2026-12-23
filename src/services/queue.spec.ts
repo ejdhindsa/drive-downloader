@@ -478,8 +478,10 @@ describe('JobQueueManager concurrency, cancellation, retry, and redaction', () =
       await started.promise;
       await queue.shutdown();
 
-      expect(queue.getJob(active.id)?.status).toBe('cancelled');
-      await expect(fs.stat(path.join(config.stagingDir, active.id))).rejects.toThrow(/ENOENT/);
+      const interrupted = queue.getJob(active.id)!;
+      expect(interrupted.status).toBe('queued');
+      const partial = path.join(config.stagingDir, active.id, interrupted.stagingRun!, 'part.bin');
+      expect(await fs.readFile(partial, 'utf8')).toBe('partial');
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
