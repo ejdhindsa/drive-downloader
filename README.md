@@ -65,7 +65,13 @@ drivedl add https://example.com/film.mkv --preset Movies --watch
 
 ## Browser extension
 
-`extension/` works in Chrome, Edge, Brave and Firefox. It sends links from the right-click menu, and can hand over a download that needed a captcha or a login: you pass the check in your browser, and the server continues with that session. See [extension/README.md](extension/README.md).
+`extension/` works in Chrome, Edge, Brave and Firefox. It sends links from the right-click menu, and handles links behind a captcha, a login or a countdown:
+
+1. Choose **Open in browser** on a link, or on a transfer the site refused. The page opens in your own browser.
+2. Pass the check and start the download as usual.
+3. The extension stops that download, and your server fetches the file with your session, into the folder you picked.
+
+Installation, and what to do when a site ties links to your IP address, are in [extension/README.md](extension/README.md).
 
 ## Deploy
 
