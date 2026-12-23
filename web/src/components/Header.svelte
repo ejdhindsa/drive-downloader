@@ -1,8 +1,10 @@
 <script lang="ts">
   import { triggerMediaRefresh } from '../api/client';
+  import { prefs } from '../stores/prefs.svelte';
   import { toasts } from '../stores/toasts.svelte';
   import { transferStore } from '../stores/transferStore.svelte';
   import BookmarkletModal from './BookmarkletModal.svelte';
+  import Fox from './Fox.svelte';
   import SettingsModal from './SettingsModal.svelte';
   import StatsModal from './StatsModal.svelte';
   import TelemetryBar from './TelemetryBar.svelte';
@@ -88,7 +90,11 @@
 <header class="header-wrap">
   <div class="topbar">
     <div class="brand">
-      <span class="material-symbols-outlined brand-icon" aria-hidden="true">cloud_sync</span>
+      {#if prefs.fox}
+        <Fox />
+      {:else}
+        <span class="material-symbols-outlined brand-icon" aria-hidden="true">cloud_sync</span>
+      {/if}
       <div>
         <h1>Drive Downloader</h1>
         <p class="subtitle">Staged &amp; direct transfers to Google Drive</p>
