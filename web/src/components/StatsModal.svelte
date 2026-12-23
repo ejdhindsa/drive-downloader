@@ -3,6 +3,8 @@
   import type { LifetimeStats } from '../api/types';
   import { formatBytes, formatSpeed } from '../utils/format';
   import Modal from './Modal.svelte';
+  import TrafficMeter from './TrafficMeter.svelte';
+  import YearReview from './YearReview.svelte';
 
   interface Props {
     open: boolean;
@@ -88,7 +90,9 @@
         </li>
       {/each}
     </ul>
+    <YearReview />
   {/if}
+  <TrafficMeter />
 </Modal>
 
 <style>
