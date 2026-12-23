@@ -401,6 +401,7 @@ export class JobQueueManager extends EventEmitter {
     if (!job) throw new Error('Job not found');
 
     if (job.status === 'queued' || job.status === 'paused') {
+      job.stoppedAt ??= 'queued';
       job.status = 'cancelled';
       job.phaseLabel = 'Cancelled';
       job.priority = undefined;
@@ -526,6 +527,7 @@ export class JobQueueManager extends EventEmitter {
 
     for (const job of this.jobs) {
       if (job.status === 'queued' || job.status === 'paused') {
+        job.stoppedAt ??= 'queued';
         job.status = 'cancelled';
         job.phaseLabel = 'Cancelled';
         job.priority = undefined;
@@ -659,6 +661,7 @@ export class JobQueueManager extends EventEmitter {
       next.priority = undefined;
       next.status = next.mode === 'direct' ? 'uploading' : 'downloading';
       next.phaseLabel = 'Starting';
+      next.stoppedAt = undefined;
       this.emitJob(next, true);
       const runPromise = this.runJob(next, controller).finally(() => {
         this.activeRuns.delete(runPromise);
@@ -740,6 +743,7 @@ export class JobQueueManager extends EventEmitter {
       }
     } finally {
       this.pausedIds.delete(job.id);
+      job.stoppedAt = outcome.status === 'completed' ? undefined : job.status;
 
       if (outcome.status === 'paused') {
         if (job.mode === 'staged') {

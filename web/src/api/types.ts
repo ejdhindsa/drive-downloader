@@ -54,6 +54,7 @@ export interface Job {
   progress: JobProgress;
   logs: string[];
   error?: string;
+  stoppedAt?: JobStatus;
   createdAt: string;
   startedAt?: string;
   finishedAt?: string;

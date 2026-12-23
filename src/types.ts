@@ -57,6 +57,8 @@ export interface Job {
   progress: JobProgress;
   logs: string[];
   error?: string;
+  /** The step that was running when the job failed, was cancelled or was paused. */
+  stoppedAt?: JobStatus;
   createdAt: string;
   startedAt?: string;
   finishedAt?: string;
