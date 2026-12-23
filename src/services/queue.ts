@@ -11,9 +11,12 @@ import type {
   DiskStatus,
   Job,
   JobProgress,
+  ResolvedTarget,
 } from '../types';
 import { attachAbortKill } from '../utils/process';
 import {
+  isSensitiveHeaderName,
+  mayForwardCredentials,
   redactHeaders,
   redactJobForOutput,
   redactProxyUrl,
@@ -165,6 +168,18 @@ export function buildAria2Args(
   }
   args.push(job.url);
   return args;
+}
+
+/** User headers belong to the URL they were entered for, so credentials stay behind on other hosts. */
+export function headersForTarget(
+  requestedUrl: string,
+  target: Pick<ResolvedTarget, 'downloadUrl' | 'headers'>,
+  userHeaders: CustomHeader[],
+): CustomHeader[] {
+  const base = mayForwardCredentials(requestedUrl, target.downloadUrl)
+    ? userHeaders
+    : userHeaders.filter((h) => !isSensitiveHeaderName(h.name));
+  return mergeExecutionHeaders(base, target.headers);
 }
 
 function mergeExecutionHeaders(
@@ -820,7 +835,7 @@ export class JobQueueManager extends EventEmitter {
         destRemoteDir: job.destinationRemote,
         customFilename: job.customFilename || target.filename,
         conflictPolicy: job.conflictPolicy,
-        headers: mergeExecutionHeaders(executionHeaders, target.headers),
+        headers: headersForTarget(job.url, target, executionHeaders),
         proxyUrl: this.config.downloadProxy,
       },
       {
@@ -903,7 +918,7 @@ export class JobQueueManager extends EventEmitter {
         job.resolvedFilename = target.filename;
       }
 
-      const partHeaders = mergeExecutionHeaders(executionHeaders, target.headers);
+      const partHeaders = headersForTarget(urlsToDownload[i], target, executionHeaders);
       const partFilename = isMultiPart ? target.filename : job.customFilename || target.filename;
 
       if (target.engine === 'yt-dlp') {

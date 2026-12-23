@@ -328,6 +328,20 @@ function stripCrossOriginSensitiveHeaders(headers: Record<string, string>): Reco
   return next;
 }
 
+/** Same origin, or the same host upgrading from http to https on default ports. */
+export function mayForwardCredentials(fromUrl: string, toUrl: string): boolean {
+  const from = new URL(fromUrl);
+  const to = new URL(toUrl);
+  if (from.origin === to.origin) return true;
+  return (
+    from.protocol === 'http:' &&
+    to.protocol === 'https:' &&
+    from.hostname === to.hostname &&
+    from.port === '' &&
+    to.port === ''
+  );
+}
+
 function stripBodyHeaders(headers: Record<string, string>): Record<string, string> {
   const next: Record<string, string> = {};
   for (const [k, v] of Object.entries(headers)) {
@@ -390,11 +404,10 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
         throw new Error(`Too many redirects (exceeded ${maxRedirects})`);
       }
 
-      const prevOrigin = new URL(currentUrl).origin;
       const nextUrl = new URL(location, currentUrl).toString();
       const validated = await validatePublicUrl(nextUrl, opts.lookupFn);
 
-      if (validated.origin !== prevOrigin) {
+      if (!mayForwardCredentials(currentUrl, validated.toString())) {
         currentHeaders = stripCrossOriginSensitiveHeaders(currentHeaders);
       }
 

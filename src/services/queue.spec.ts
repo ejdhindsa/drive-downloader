@@ -4,7 +4,12 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AppConfig } from '../config';
 import type { Job } from '../types';
-import { JobQueueManager, buildAria2Args, parseAria2ProgressLine } from './queue';
+import {
+  JobQueueManager,
+  buildAria2Args,
+  headersForTarget,
+  parseAria2ProgressLine,
+} from './queue';
 import {
   assertNoSkippedFiles,
   buildProxyEnv,
@@ -108,6 +113,34 @@ describe('aria2c & rclone helpers', () => {
     expect(args).toContain('--out=Movie.mkv');
     expect(args).toContain('--header=Referer: https://cdn.example.com/');
     expect(args[args.length - 1]).toBe('https://cdn.example.com/movie.mkv');
+  });
+
+  it('drops user credentials when a link resolves to another host', () => {
+    const userHeaders = [
+      { name: 'Authorization', value: 'Bearer secret' },
+      { name: 'Cookie', value: 'session=1' },
+      { name: 'Referer', value: 'https://example.com/' },
+    ];
+    const target = (downloadUrl: string) => ({
+      downloadUrl,
+      headers: [{ name: 'Cookie', value: 'accountToken=guest' }],
+    });
+
+    expect(
+      headersForTarget('https://example.com/a', target('https://cdn.example.org/a'), userHeaders),
+    ).toEqual([
+      { name: 'Referer', value: 'https://example.com/' },
+      { name: 'Cookie', value: 'accountToken=guest' },
+    ]);
+    expect(
+      headersForTarget('https://example.com/a', target('https://example.com/b'), userHeaders),
+    ).toEqual(userHeaders);
+    expect(
+      headersForTarget('http://example.com/a', target('https://example.com/a'), userHeaders),
+    ).toEqual(userHeaders);
+    expect(
+      headersForTarget('https://example.com/a', target('http://example.com/a'), userHeaders),
+    ).not.toContainEqual(userHeaders[0]);
   });
 
   it('builds proxy environment variables for rclone copyurl', () => {
