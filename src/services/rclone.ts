@@ -6,6 +6,7 @@ import type { AppConfig } from '../config';
 import type { ConflictPolicy, CustomHeader, JobProgress } from '../types';
 import { attachAbortKill } from '../utils/process';
 import { sanitizeRelativePath } from '../utils/security';
+import type { UploadTuning } from './upload-memory';
 
 const execFileAsync = promisify(execFile);
 
@@ -288,6 +289,7 @@ export async function runRcloneCopyUrl(
     conflictPolicy?: ConflictPolicy;
     headers: CustomHeader[];
     proxyUrl?: string;
+    tuning: UploadTuning;
   },
   callbacks: RcloneTransferCallbacks,
 ): Promise<void> {
@@ -319,8 +321,7 @@ export async function runRcloneCopyUrl(
   }
 
   args.push(
-    '--drive-chunk-size',
-    '64M',
+    ...opts.tuning.args,
     '--use-json-log',
     '--stats',
     '1s',
@@ -373,6 +374,7 @@ export async function runRcloneMove(
     localDir: string;
     destRemoteDir: string;
     conflictPolicy?: ConflictPolicy;
+    tuning: UploadTuning;
   },
   callbacks: RcloneTransferCallbacks,
 ): Promise<void> {
@@ -385,10 +387,7 @@ export async function runRcloneMove(
   args.push(
     '--delete-empty-src-dirs',
     '--no-traverse',
-    '--transfers',
-    '4',
-    '--drive-chunk-size',
-    '64M',
+    ...opts.tuning.args,
     '--use-json-log',
     '--stats',
     '1s',

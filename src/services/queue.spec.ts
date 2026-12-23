@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AppConfig } from '../config';
+import { GIB } from '../consts';
 import type { Job } from '../types';
 import {
   JobQueueManager,
@@ -18,6 +19,7 @@ import {
 } from './rclone';
 import { DATABASE_FILENAME } from './database';
 import { JobStore } from './store';
+import { planUpload } from './upload-memory';
 
 function makeTestConfig(tmpDir: string, maxConcurrentJobs = 2): AppConfig {
   return {
@@ -347,6 +349,7 @@ describe('JobQueueManager concurrency, cancellation, retry, and redaction', () =
             url: 'https://93.184.216.34/file.mkv',
             destRemoteDir: 'gdrive:Media/Movies',
             headers: [{ name: 'Cookie', value: 'session=abc' }],
+            tuning: planUpload(GIB, { files: 1, maxUploads: 1 }),
           },
           {
             signal: new AbortController().signal,
