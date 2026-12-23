@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Send to Drive Downloader</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="popup">
+    <main>
+      <h1>Send to Drive Downloader</h1>
+      <label>
+        Links, one per line
+        <textarea id="urls" rows="3" spellcheck="false"></textarea>
+      </label>
+      <label>
+        Destination
+        <select id="target"></select>
+      </label>
+      <label id="folder-field" hidden>
+        Folder
+        <input id="folder" type="text" placeholder="Movies/4K" />
+      </label>
+      <button id="send" class="primary" type="button">Send</button>
+      <button id="catch" type="button" aria-pressed="false">Catch the next download</button>
+      <p>
+        For sites with a captcha or login: turn this on, pass the check, and start the download as
+        usual. Your server takes over with this browser's session.
+      </p>
+      <p id="status" role="status"></p>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
