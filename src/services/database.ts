@@ -38,6 +38,19 @@ const MIGRATIONS = [
      created_at TEXT NOT NULL,
      last_used_at TEXT
    );`,
+  `ALTER TABLE transfers ADD COLUMN upload_ms INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE transfers ADD COLUMN uploaded_path TEXT;
+   ALTER TABLE transfers ADD COLUMN request TEXT;
+   CREATE INDEX transfers_finished_at ON transfers (finished_at);
+   CREATE TABLE settings (
+     key TEXT PRIMARY KEY,
+     value TEXT NOT NULL
+   );
+   CREATE TABLE traffic (
+     month TEXT PRIMARY KEY,
+     down INTEGER NOT NULL,
+     up INTEGER NOT NULL
+   );`,
 ];
 
 const openDatabases = new Map<string, { db: DatabaseSync; refs: number }>();
