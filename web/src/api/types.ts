@@ -74,6 +74,7 @@ export interface Job {
   autoExtract: boolean;
   autoRefreshJellyfin: boolean;
   renameMedia?: boolean;
+  conflictPolicy?: ConflictPolicy;
   priority?: number;
   notBefore?: string;
   autoRetries?: number;
