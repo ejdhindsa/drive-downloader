@@ -49,7 +49,7 @@
 
 <section class="settings-section">
   <h3>API tokens</h3>
-  <p class="intro">For the command line tool and the browser extension. Use one token per device.</p>
+  <p class="intro">For the command line tool, the browser extension and the iPhone shortcut. Use one per device.</p>
 
   <form onsubmit={create}>
     <input
