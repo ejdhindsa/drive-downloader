@@ -1,5 +1,6 @@
 import path from 'node:path';
 import {
+  DEFAULT_AUTO_RETRY_LIMIT,
   DEFAULT_MAX_CONCURRENT_JOBS,
   DEFAULT_MAX_CONCURRENT_UPLOADS,
   DEFAULT_MAX_EXTRACT_SIZE_GB,
@@ -19,6 +20,8 @@ export interface AppConfig {
   dataDir: string;
   maxConcurrentJobs: number;
   maxConcurrentUploads?: number;
+  autoRetryLimit?: number;
+  autoRetryDelaysMs?: number[];
   minFreeDiskBytes: number;
   maxExtractBytes: number;
   downloadProxy: string;
@@ -69,6 +72,10 @@ export function loadConfig(): AppConfig {
     maxConcurrentUploads: Math.min(
       parsePositiveInt(process.env.MAX_CONCURRENT_UPLOADS, DEFAULT_MAX_CONCURRENT_UPLOADS),
       MAX_CONCURRENT_JOBS_CAP,
+    ),
+    autoRetryLimit: Math.min(
+      parseNonNegativeInt(process.env.AUTO_RETRY_LIMIT, DEFAULT_AUTO_RETRY_LIMIT),
+      DEFAULT_AUTO_RETRY_LIMIT,
     ),
     minFreeDiskBytes: minFreeGb * GIB,
     maxExtractBytes: maxExtractGb * GIB,

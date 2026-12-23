@@ -55,6 +55,8 @@ export interface Job {
   autoExtract: boolean;
   autoRefreshJellyfin: boolean;
   priority?: number;
+  notBefore?: string;
+  autoRetries?: number;
   headers: CustomHeader[];
   status: JobStatus;
   phaseLabel: string;

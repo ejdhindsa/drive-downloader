@@ -30,3 +30,13 @@ export function formatDuration(startedAt?: string, finishedAt?: string): string 
   if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return null;
   return formatEta(elapsedMs / 1000);
 }
+
+export function formatStartTime(iso: string): string {
+  const start = new Date(iso);
+  const sameDay = start.toDateString() === new Date().toDateString();
+  return `starts ${start.toLocaleString([], {
+    ...(sameDay ? {} : { weekday: 'short', day: 'numeric', month: 'short' }),
+    hour: '2-digit',
+    minute: '2-digit',
+  })}`;
+}

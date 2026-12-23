@@ -4,7 +4,13 @@ import EventEmitter from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AppConfig } from '../config';
-import { DEFAULT_MAX_CONCURRENT_UPLOADS, GIB, MIB, REDACTED_VALUE } from '../consts';
+import {
+  AUTO_RETRY_DELAYS_MS,
+  DEFAULT_MAX_CONCURRENT_UPLOADS,
+  GIB,
+  MIB,
+  REDACTED_VALUE,
+} from '../consts';
 import type {
   CreateJobsRequest,
   CustomHeader,
@@ -209,6 +215,8 @@ function mergeExecutionHeaders(
 
 const MAX_EXPANDED_ITEMS = 200;
 
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 const JOB_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 const LOST_CREDENTIALS_MESSAGE =
@@ -230,6 +238,7 @@ export class JobQueueManager extends EventEmitter {
   private readonly uploadPhaseIds = new Set<string>();
   private readonly uploadWaiters: Array<() => void> = [];
   private uploadsRunning = 0;
+  private wakeTimer: NodeJS.Timeout | undefined;
   private prioritySeq = 1;
   private shuttingDown = false;
 
@@ -298,7 +307,8 @@ export class JobQueueManager extends EventEmitter {
       this.appendLog(job, `ERROR: ${job.error}`);
       return;
     }
-    if (job.status !== 'queued') this.appendLog(job, 'Server restarted; continuing this job');
+    if (job.status === 'queued') return;
+    this.appendLog(job, 'Server restarted; continuing this job');
     job.status = 'queued';
     job.phaseLabel = 'Queued';
   }
@@ -560,9 +570,14 @@ export class JobQueueManager extends EventEmitter {
     }
 
     job.priority = this.prioritySeq++;
+    if (job.notBefore) {
+      job.notBefore = undefined;
+      job.phaseLabel = 'Queued';
+    }
     this.appendLog(job, 'Moved to front of queue');
     await this.store.save(this.jobs);
     this.emit('jobs-changed', this.listJobs());
+    this.pumpQueue();
     return redactJobForOutput(job);
   }
 
@@ -583,6 +598,7 @@ export class JobQueueManager extends EventEmitter {
       job.phaseLabel = 'Queued';
       job.error = undefined;
       job.errorInfo = undefined;
+      job.autoRetries = undefined;
       job.startedAt = undefined;
       job.finishedAt = undefined;
       job.progress = defaultProgress();
@@ -653,6 +669,7 @@ export class JobQueueManager extends EventEmitter {
     job.phaseLabel = 'Queued';
     job.error = undefined;
     job.errorInfo = undefined;
+    job.autoRetries = undefined;
     job.startedAt = undefined;
     job.finishedAt = undefined;
     job.progress = defaultProgress();
@@ -705,6 +722,7 @@ export class JobQueueManager extends EventEmitter {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    clearTimeout(this.wakeTimer);
     for (const controller of this.activeControllers.values()) {
       controller.abort();
     }
@@ -738,6 +756,7 @@ export class JobQueueManager extends EventEmitter {
 
   /** Frees the job's download slot, then waits for an upload slot. Returns the release function. */
   private async acquireUploadSlot(job: Job, signal: AbortSignal): Promise<() => void> {
+    if (signal.aborted) throw new Error('Cancelled');
     this.uploadPhaseIds.add(job.id);
     if (this.uploadsRunning >= this.maxUploads) {
       job.phaseLabel = 'Waiting for an upload slot';
@@ -766,19 +785,61 @@ export class JobQueueManager extends EventEmitter {
     };
   }
 
+  private canAutoRetry(job: Job, error: string): boolean {
+    return (
+      (job.autoRetries ?? 0) < (this.config.autoRetryLimit ?? 0) &&
+      describeJobError(error).retryable
+    );
+  }
+
+  private async scheduleAutoRetry(job: Job, error: string): Promise<void> {
+    const limit = this.config.autoRetryLimit ?? 0;
+    const delays = this.config.autoRetryDelaysMs ?? AUTO_RETRY_DELAYS_MS;
+    const attempt = (job.autoRetries ?? 0) + 1;
+    const delayMs = delays[Math.min(attempt, delays.length) - 1];
+    const info = describeJobError(error);
+
+    // A damaged file must be fetched again; anything else continues from the partial download.
+    if (info.code === 'checksum') await this.discardStaging(job);
+    job.autoRetries = attempt;
+    job.notBefore = new Date(Date.now() + delayMs).toISOString();
+    job.status = 'queued';
+    job.phaseLabel = `${info.title}. Retry ${attempt} of ${limit}`;
+    job.progress = { ...job.progress, speedBytesPerSec: 0, etaSeconds: null };
+    this.appendLog(job, `ERROR: ${error}`);
+    this.appendLog(job, `Retry ${attempt} of ${limit} in ${Math.round(delayMs / 1000)}s`);
+  }
+
+  private scheduleNextWake(): void {
+    clearTimeout(this.wakeTimer);
+    const times = this.jobs
+      .filter((job) => job.status === 'queued' && job.notBefore)
+      .map((job) => Date.parse(job.notBefore!));
+    if (times.length === 0) return;
+    const delay = Math.min(Math.max(Math.min(...times) - Date.now(), 0), MAX_TIMER_MS);
+    this.wakeTimer = setTimeout(() => this.pumpQueue(), delay);
+    this.wakeTimer.unref();
+  }
+
   private pumpQueue(): void {
     if (this.shuttingDown) return;
     while (this.canStartDownload()) {
       // Pick highest-priority queued job first, breaking ties FIFO (oldest queued first).
       const queued = [...this.jobs]
         .reverse()
-        .filter((j) => j.status === 'queued' && !this.activeControllers.has(j.id));
+        .filter(
+          (j) =>
+            j.status === 'queued' &&
+            !this.activeControllers.has(j.id) &&
+            (!j.notBefore || Date.parse(j.notBefore) <= Date.now()),
+        );
       queued.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
       const next = queued[0];
       if (!next) break;
       const controller = new AbortController();
       this.activeControllers.set(next.id, controller);
       next.priority = undefined;
+      next.notBefore = undefined;
       next.status = next.mode === 'direct' ? 'uploading' : 'downloading';
       next.phaseLabel = 'Starting';
       next.stoppedAt = undefined;
@@ -788,6 +849,7 @@ export class JobQueueManager extends EventEmitter {
       });
       this.activeRuns.add(runPromise);
     }
+    this.scheduleNextWake();
   }
 
   private appendLog(job: Job, message: string): void {
@@ -821,6 +883,7 @@ export class JobQueueManager extends EventEmitter {
       | { status: 'paused' }
       | { status: 'cancelled' }
       | { status: 'interrupted' }
+      | { status: 'retrying'; error: string }
       | { status: 'failed'; error: string } = { status: 'failed', error: 'Transfer failed' };
 
     try {
@@ -859,7 +922,7 @@ export class JobQueueManager extends EventEmitter {
       } else if (activeController.signal.aborted || msg === 'Cancelled') {
         outcome = { status: 'cancelled' };
       } else {
-        outcome = { status: 'failed', error: msg };
+        outcome = { status: this.canAutoRetry(job, msg) ? 'retrying' : 'failed', error: msg };
       }
     } finally {
       this.pausedIds.delete(job.id);
@@ -879,6 +942,8 @@ export class JobQueueManager extends EventEmitter {
         job.phaseLabel = 'Queued';
         job.stoppedAt = undefined;
         this.appendLog(job, 'Server is shutting down; this job continues after the restart');
+      } else if (outcome.status === 'retrying') {
+        await this.scheduleAutoRetry(job, outcome.error);
       } else {
         await this.discardStaging(job);
 
@@ -892,6 +957,7 @@ export class JobQueueManager extends EventEmitter {
             etaSeconds: 0,
           };
           job.finishedAt = new Date().toISOString();
+          job.autoRetries = undefined;
           this.liveHeaders.delete(job.id);
           this.livePasswords.delete(job.id);
           this.appendLog(job, `Completed -> ${job.destinationRemote}`);
