@@ -4,6 +4,7 @@ import type { ApiTokenStore } from '../services/api-tokens';
 import type { PresetStore } from '../services/presets';
 import { DuplicateTransferError, type JobQueueManager } from '../services/queue';
 import type { CreateJobsRequest, Job } from '../types';
+import { extractLinks } from '../utils/links';
 
 export interface ExternalJobsRequest extends Partial<CreateJobsRequest> {
   /** Preset id or name. Anything else in the request overrides it. */
@@ -77,6 +78,23 @@ export function registerExternalApi(
           return reply.code(201).send({ jobs });
         } catch (err) {
           return sendError(reply, err);
+        }
+      });
+
+      // For the iPhone share sheet: takes any text, and answers with a sentence to show.
+      api.post<{ Body: { text?: string } & ExternalJobsRequest }>('/share', async (request, reply) => {
+        const { text = '', ...options } = request.body ?? {};
+        reply.type('text/plain; charset=utf-8');
+        const urls = extractLinks(String(text));
+        if (urls.length === 0) return reply.code(400).send('There is no link in what you shared.');
+        try {
+          const jobs = await queue.enqueueJobs(buildRequest({ ...options, urls }, presets));
+          const folder = [jobs[0].folder, jobs[0].subfolder].filter(Boolean).join('/');
+          const what = jobs.length === 1 ? jobs[0].resolvedFilename : `${jobs.length} links`;
+          return reply.code(201).send(`Sent ${what} to ${folder}.`);
+        } catch (err) {
+          const code = err instanceof DuplicateTransferError ? 409 : 400;
+          return reply.code(code).send(`Not sent: ${(err as Error).message}.`);
         }
       });
 
