@@ -31,7 +31,7 @@ const RULES: ErrorRule[] = [
     code: 'human-check',
     pattern: /turnstile|captcha|anti-bot/i,
     title: 'This site wants to check you are human',
-    hint: 'Open the link in your browser, pass the check, and send the download with the browser extension.',
+    hint: 'Choose Open in browser, pass the check, and start the download. The browser extension sends it here.',
     retryable: false,
   },
   {
@@ -117,7 +117,7 @@ const RULES: ErrorRule[] = [
     code: 'refused',
     pattern: /HTTP(?: Error)? 403|status=403|forbidden/i,
     title: 'The site refused the download',
-    hint: 'The link may have expired, or it needs your cookies. Copy a fresh link and queue it again.',
+    hint: 'The link may have expired, or it needs your login. Try Open in browser, or queue a fresh link.',
     retryable: false,
   },
   {

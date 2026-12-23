@@ -12,6 +12,7 @@
   import { prefs } from '../stores/prefs.svelte';
   import { toasts } from '../stores/toasts.svelte';
   import { formatBytes, formatDuration, formatEta, formatSpeed, formatStartTime } from '../utils/format';
+  import { openInBrowser } from '../utils/openInBrowser';
   import { voiceLogLine } from '../utils/logVoices';
   import { type SwipeActions, swipe } from '../utils/swipe';
 
@@ -40,6 +41,10 @@
   let isPaused = $derived(job.status === 'paused');
   let canPrioritize = $derived(job.status === 'queued');
   let isRetryable = $derived(job.status === 'failed' || job.status === 'cancelled');
+  const BROWSER_CAN_HELP = new Set(['human-check', 'refused']);
+  let canOpenInBrowser = $derived(
+    job.status === 'failed' && BROWSER_CAN_HELP.has(job.errorInfo?.code ?? ''),
+  );
   let title = $derived(job.resolvedFilename || job.url);
   let duration = $derived(formatDuration(job.startedAt, job.finishedAt));
 
@@ -156,6 +161,15 @@
           ? () => void runAction('retry')
           : undefined,
   });
+
+  function passCheckInBrowser() {
+    const { conflictPolicy, autoExtract, autoRefreshJellyfin, renameMedia } = job;
+    openInBrowser({
+      url: job.url,
+      path: [job.folder, job.subfolder].filter(Boolean).join('/'),
+      options: { conflictPolicy, autoExtract, autoRefreshJellyfin, renameMedia },
+    });
+  }
 
   async function copyLogs() {
     try {
@@ -325,6 +339,11 @@
         <a class="btn primary" href={`/api/jobs/${job.id}/drive`} target="_blank" rel="noopener">
           Open in Drive
         </a>
+      {/if}
+      {#if canOpenInBrowser}
+        <button type="button" class="btn primary" onclick={passCheckInBrowser}>
+          Open in browser
+        </button>
       {/if}
       {#if isRetryable}
         <button

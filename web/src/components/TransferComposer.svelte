@@ -18,6 +18,7 @@
   import { transferStore } from '../stores/transferStore.svelte';
   import { looksLikeCurlCommand, parseCurlCommand } from '../utils/curlParser';
   import { formatBytes } from '../utils/format';
+  import { openInBrowser } from '../utils/openInBrowser';
   import { suggestMediaDestination } from '../utils/mediaHints';
   import DuplicatesModal from './DuplicatesModal.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
@@ -345,6 +346,22 @@
     autoRefreshJellyfin,
     renameMedia,
   });
+
+  function passCheckInBrowser() {
+    if (!topFolder) {
+      toasts.push('danger', 'Choose a destination folder first. The download goes there.');
+      return;
+    }
+    openInBrowser({
+      url: parsedUrls[0],
+      path: presetPath,
+      options: {
+        ...presetOptions,
+        archivePassword: autoExtract && archivePassword ? archivePassword : undefined,
+      },
+    });
+  }
+
   let folderBrowserKey = $state(0);
 
   function applyPreset({ path, options }: DestinationPreset) {
@@ -567,6 +584,11 @@
             >
               {inspecting ? 'Checking...' : 'Inspect'}
             </button>
+            {#if parsedUrls.length === 1}
+              <button type="button" class="mini-btn" onclick={passCheckInBrowser}>
+                Open in browser
+              </button>
+            {/if}
           {/if}
           {#if hasDuplicates || rawUrls.includes(' ')}
             <button type="button" class="mini-btn accent" onclick={handleCleanUrls}>Clean</button>
