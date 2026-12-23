@@ -75,6 +75,8 @@ export interface Job {
   customFilename?: string;
   resolvedFilename?: string;
   resolverName?: string;
+  /** What was uploaded, relative to the destination: a file, a folder, or '' for several items. */
+  uploadedPath?: string;
   mode: TransferMode;
   conflictPolicy?: ConflictPolicy;
   ytDlpFormat?: YtDlpFormat;

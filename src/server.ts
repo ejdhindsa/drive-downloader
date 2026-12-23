@@ -15,7 +15,7 @@ import { planMediaName } from './services/media-naming';
 import { hasConfiguredNotificationChannel } from './services/notifications';
 import { PresetStore } from './services/presets';
 import { DuplicateTransferError, JobQueueManager } from './services/queue';
-import { createDriveDirectory, listDriveDirectories } from './services/rclone';
+import { createDriveDirectory, findDriveUrl, listDriveDirectories } from './services/rclone';
 import { JobStore, verifyWritableDirectory } from './services/store';
 import { SystemStatsCollector } from './services/system-stats';
 import { configureYtDlpBinary, getYtDlpBinary, updateYtDlp } from './services/ytdlp-binary';
@@ -319,6 +319,23 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
       const msg = (err as Error).message;
       return reply.code(msg === 'Job not found' ? 404 : 400).send({ error: msg });
     }
+  });
+
+  app.get<{ Params: { id: string } }>('/api/jobs/:id/drive', async (request, reply) => {
+    const job = queue.getJob(request.params.id);
+    if (job?.status !== 'completed') {
+      return reply.code(404).send({ error: 'That transfer is not finished or was removed' });
+    }
+    const url =
+      (job.uploadedPath &&
+        (await findDriveUrl(config, `${job.destinationRemote}/${job.uploadedPath}`))) ||
+      (await findDriveUrl(config, job.destinationRemote));
+    if (!url) {
+      return reply
+        .code(404)
+        .send({ error: 'This file was moved or deleted, or the remote is not Google Drive' });
+    }
+    return reply.redirect(url);
   });
 
   app.delete<{ Params: { id: string } }>('/api/jobs/:id', async (request, reply) => {

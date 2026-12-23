@@ -307,6 +307,11 @@
           {busyAction === 'cancel' ? 'Cancelling...' : 'Cancel'}
         </button>
       {/if}
+      {#if job.status === 'completed'}
+        <a class="btn primary" href={`/api/jobs/${job.id}/drive`} target="_blank" rel="noopener">
+          Open in Drive
+        </a>
+      {/if}
       {#if isRetryable}
         <button
           type="button"
