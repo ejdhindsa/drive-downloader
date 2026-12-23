@@ -17,6 +17,12 @@ import { createDriveDirectory, listDriveDirectories } from './services/rclone';
 import { JobStore, verifyWritableDirectory } from './services/store';
 import { SystemStatsCollector } from './services/system-stats';
 import { isYtDlpAvailable } from './services/ytdlp';
+import {
+  configureYtDlpCookies,
+  deleteYtDlpCookies,
+  hasYtDlpCookies,
+  saveYtDlpCookies,
+} from './services/ytdlp-cookies';
 import type { CreateJobsRequest, InspectRequest, InspectResponse, Job } from './types';
 import { sanitizeHeaders, sanitizeRelativePath } from './utils/security';
 
@@ -57,6 +63,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
   }
 
   const statsCollector = new SystemStatsCollector(config);
+  configureYtDlpCookies(config.dataDir, config.ytDlpCookiesFile);
   const ytDlpAvailable = await isYtDlpAvailable();
 
   app.get('/api/health', async () => ({ ok: true }));
@@ -161,6 +168,25 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
     } finally {
       reply.raw.off('close', onClose);
     }
+  });
+
+  app.get('/api/ytdlp', async () => ({
+    available: ytDlpAvailable,
+    cookies: await hasYtDlpCookies(),
+  }));
+
+  app.put<{ Body: { cookies?: string } }>('/api/ytdlp/cookies', async (request, reply) => {
+    try {
+      await saveYtDlpCookies(String(request.body?.cookies ?? ''));
+      return { cookies: true };
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
+    }
+  });
+
+  app.delete('/api/ytdlp/cookies', async () => {
+    await deleteYtDlpCookies();
+    return { cookies: await hasYtDlpCookies() };
   });
 
   app.get('/api/jobs', async () => ({

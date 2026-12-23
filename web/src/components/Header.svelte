@@ -3,6 +3,7 @@
   import { toasts } from '../stores/toasts.svelte';
   import { transferStore } from '../stores/transferStore.svelte';
   import BookmarkletModal from './BookmarkletModal.svelte';
+  import SettingsModal from './SettingsModal.svelte';
   import TelemetryBar from './TelemetryBar.svelte';
   import ThemeToggle from './ThemeToggle.svelte';
 
@@ -19,6 +20,7 @@
   let telemetryOpen = $state(readInitialOpen());
   let refreshing = $state(false);
   let bookmarkletOpen = $state(false);
+  let settingsOpen = $state(false);
 
   $effect(() => {
     transferStore.setTelemetryOpen(telemetryOpen);
@@ -163,6 +165,10 @@
         </button>
       {/if}
 
+      <button type="button" class="action-btn" onclick={() => (settingsOpen = true)}>
+        Settings
+      </button>
+
       <ThemeToggle />
     </div>
   </div>
@@ -170,6 +176,7 @@
   <TelemetryBar open={telemetryOpen} />
 </header>
 
+<SettingsModal open={settingsOpen} onClose={() => (settingsOpen = false)} />
 <BookmarkletModal open={bookmarkletOpen} onClose={() => (bookmarkletOpen = false)} />
 
 <style>
