@@ -19,6 +19,8 @@ import type {
   Job,
   JobProgress,
   JobSource,
+  QueueHold,
+  QueueState,
   ResolvedTarget,
   RetryFix,
   TrafficStatus,
@@ -61,6 +63,7 @@ import {
   runRcloneCopyUrl,
   runRcloneMove,
 } from './rclone';
+import { SettingsStore } from './settings';
 import {
   type JobStore,
   isActiveOrQueuedStatus,
@@ -257,6 +260,7 @@ function describeUpload(files: string[], job: Job): string {
 const TRASH_TTL_MS = 60_000;
 const KEEP_FAILED_FILES_MS = 24 * 60 * 60_000;
 const PARTIAL_FILE = /\.(?:aria2|part|ytdl)$/;
+const HOLD_KEY = 'queue-hold';
 // The kept file is what the site sent by mistake, so trying it again cannot help.
 const FETCH_AGAIN_CODES = new Set(['web-page', 'human-check', 'broken-video', 'archive-damaged']);
 const MAX_SCHEDULE_DAYS = 30;
@@ -323,7 +327,9 @@ export class JobQueueManager extends EventEmitter {
   private readonly config: AppConfig;
   private readonly store: JobStore;
   private history: TransferHistory | null = null;
+  private settings: SettingsStore | null = null;
   private traffic: TrafficMeter | null = null;
+  private hold: QueueHold | null = null;
   private readonly resolverRegistry: ResolverRegistry;
   private jobs: Job[] = [];
   private readonly activeControllers = new Map<string, AbortController>();
@@ -333,6 +339,8 @@ export class JobQueueManager extends EventEmitter {
   private readonly liveHeaders = new Map<string, CustomHeader[]>();
   private readonly livePasswords = new Map<string, string>();
   private readonly pausedIds = new Set<string>();
+  /** Downloads stopped by `holdQueue('pause')`, which go back to waiting instead of cancelling. */
+  private readonly heldIds = new Set<string>();
   private readonly notifications: NotificationBatcher;
   private readonly uploadPhaseIds = new Set<string>();
   private readonly uploadWaiters: Array<() => void> = [];
@@ -369,6 +377,42 @@ export class JobQueueManager extends EventEmitter {
     return this.traffic;
   }
 
+  getState(): QueueState {
+    const speeds = this.history?.typicalSpeeds();
+    return {
+      hold: this.hold,
+      downloadBytesPerSec: speeds?.downloadBytesPerSec ?? null,
+      uploadBytesPerSec: speeds?.uploadBytesPerSec ?? null,
+    };
+  }
+
+  /** Nothing new starts until `releaseHold`. Uploads and extraction always run to their end. */
+  holdQueue(hold: QueueHold): QueueState {
+    this.setHold(hold);
+    if (hold === 'pause') {
+      for (const job of this.jobs) {
+        const controller = this.activeControllers.get(job.id);
+        const canContinueLater = job.status === 'resolving' || job.status === 'downloading';
+        if (!controller || job.mode !== 'staged' || !canContinueLater) continue;
+        this.heldIds.add(job.id);
+        controller.abort();
+      }
+    }
+    return this.getState();
+  }
+
+  releaseHold(): QueueState {
+    this.setHold(null);
+    this.pumpQueue();
+    return this.getState();
+  }
+
+  private setHold(hold: QueueHold | null): void {
+    this.hold = hold;
+    this.settings?.set(HOLD_KEY, hold);
+    this.emit('queue-state', this.getState());
+  }
+
   private warnAboutTraffic(status: TrafficStatus): void {
     const used = (status.countedBytes / GIB).toFixed(0);
     void sendAlert(this.config, {
@@ -383,6 +427,8 @@ export class JobQueueManager extends EventEmitter {
     this.jobs = (await this.store.init()).map(redactJobForOutput);
     this.history = new TransferHistory(this.config.dataDir);
     this.history.backfill(this.jobs);
+    this.settings = new SettingsStore(this.config.dataDir);
+    this.hold = this.settings.get<QueueHold | null>(HOLD_KEY) ?? null;
     this.traffic = new TrafficMeter(this.config.dataDir, (status) => this.warnAboutTraffic(status));
     for (const job of this.jobs) {
       if (isActiveOrQueuedStatus(job.status)) await this.recoverInterruptedJob(job);
@@ -677,6 +723,7 @@ export class JobQueueManager extends EventEmitter {
     const controller = this.activeControllers.get(id);
     if (controller) {
       this.pausedIds.delete(id);
+      this.heldIds.delete(id);
       this.appendLog(job, 'Cancellation requested...');
       controller.abort();
       this.emitJob(job, true);
@@ -799,6 +846,7 @@ export class JobQueueManager extends EventEmitter {
       const controller = this.activeControllers.get(job.id);
       if (controller) {
         this.pausedIds.delete(job.id);
+        this.heldIds.delete(job.id);
         this.appendLog(job, 'Cancellation requested (bulk cancel)...');
         controller.abort();
         cancelled += 1;
@@ -947,6 +995,7 @@ export class JobQueueManager extends EventEmitter {
     await this.store.save(this.jobs);
     this.store.close();
     this.history?.close();
+    this.settings?.close();
     this.traffic?.close();
   }
 
@@ -955,6 +1004,7 @@ export class JobQueueManager extends EventEmitter {
   }
 
   private canStartDownload(): boolean {
+    if (this.hold) return false;
     const downloading = this.activeControllers.size - this.uploadPhaseIds.size;
     // Finished downloads waiting to upload still use disk, so stop when they pile up.
     return (
@@ -1129,7 +1179,7 @@ export class JobQueueManager extends EventEmitter {
       const msg = (err as Error).message || 'Transfer failed';
       if (this.pausedIds.has(job.id)) {
         outcome = { status: 'paused' };
-      } else if (this.shuttingDown) {
+      } else if (this.shuttingDown || this.heldIds.has(job.id)) {
         outcome = { status: 'interrupted' };
       } else if (activeController.signal.aborted || msg === 'Cancelled') {
         outcome = { status: 'cancelled' };
@@ -1138,6 +1188,7 @@ export class JobQueueManager extends EventEmitter {
       }
     } finally {
       this.pausedIds.delete(job.id);
+      const isHeld = this.heldIds.delete(job.id);
       job.stoppedAt = outcome.status === 'completed' ? undefined : job.status;
 
       if (outcome.status === 'paused') {
@@ -1153,7 +1204,13 @@ export class JobQueueManager extends EventEmitter {
         job.status = 'queued';
         job.phaseLabel = 'Queued';
         job.stoppedAt = undefined;
-        this.appendLog(job, 'Server is shutting down; this job continues after the restart');
+        job.progress = { ...job.progress, speedBytesPerSec: 0, etaSeconds: null };
+        this.appendLog(
+          job,
+          isHeld
+            ? 'Stopped with the queue; the download continues where it left off'
+            : 'Server is shutting down; this job continues after the restart',
+        );
       } else if (outcome.status === 'retrying') {
         await this.scheduleAutoRetry(job, outcome.error);
       } else {
@@ -1176,6 +1233,7 @@ export class JobQueueManager extends EventEmitter {
           job.finishedAt = new Date().toISOString();
           job.autoRetries = undefined;
           this.recordInHistory(job);
+          this.emit('queue-state', this.getState());
           this.liveHeaders.delete(job.id);
           this.livePasswords.delete(job.id);
           this.appendLog(job, `Completed -> ${job.destinationRemote}`);

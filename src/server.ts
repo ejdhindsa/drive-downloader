@@ -33,6 +33,7 @@ import type {
   InspectRequest,
   InspectResponse,
   Job,
+  QueueState,
   RetryFix,
 } from './types';
 import { sanitizeHeaders, sanitizeRelativePath } from './utils/security';
@@ -291,6 +292,15 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
     }
   });
 
+  app.get('/api/queue', async () => queue.getState());
+
+  app.post<{ Body: { hold?: string | null } }>('/api/queue/hold', async (request, reply) => {
+    const { hold } = request.body ?? {};
+    if (hold === null) return queue.releaseHold();
+    if (hold === 'finish' || hold === 'pause') return queue.holdQueue(hold);
+    return reply.code(400).send({ error: 'hold must be "finish", "pause" or null' });
+  });
+
   app.post('/api/jobs/retry-failed', async () => {
     const retried = await queue.retryAllFailed();
     return { retried };
@@ -424,12 +434,15 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
     };
 
     sendEvent('snapshot', queue.listJobs());
+    sendEvent('queue', queue.getState());
 
     const onJobUpdate = (job: Job) => sendEvent('job', job);
     const onJobsChanged = (jobs: Job[]) => sendEvent('snapshot', jobs);
+    const onQueueState = (state: QueueState) => sendEvent('queue', state);
 
     queue.on('job-update', onJobUpdate);
     queue.on('jobs-changed', onJobsChanged);
+    queue.on('queue-state', onQueueState);
 
     const keepalive = setInterval(() => {
       if (!res.writableEnded) {
@@ -445,6 +458,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
       sseClients.delete(res);
       queue.off('job-update', onJobUpdate);
       queue.off('jobs-changed', onJobsChanged);
+      queue.off('queue-state', onQueueState);
     };
 
     request.raw.on('close', cleanup);
