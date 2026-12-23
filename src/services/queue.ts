@@ -39,9 +39,15 @@ import {
 import { describeJobError } from './job-errors';
 import { refreshMediaTargets } from './media-refresh';
 import { ClientPresenceTracker, dispatchJobNotification } from './notifications';
-import { assertNoSkippedFiles, runRcloneCopyUrl, runRcloneMove } from './rclone';
+import {
+  assertNoSkippedFiles,
+  listRemainingFiles,
+  runRcloneCopyUrl,
+  runRcloneMove,
+} from './rclone';
 import {
   type JobStore,
+  isActiveOrQueuedStatus,
   isUnfinishedStatus,
   trimJobHistory,
   verifyWritableDirectory,
@@ -203,6 +209,9 @@ function mergeExecutionHeaders(
 
 const MAX_EXPANDED_ITEMS = 200;
 
+const LOST_CREDENTIALS_MESSAGE =
+  'This job used a login header or archive password, which are never saved to disk. Queue the link again.';
+
 export class JobQueueManager extends EventEmitter {
   private readonly config: AppConfig;
   private readonly store: JobStore;
@@ -215,7 +224,6 @@ export class JobQueueManager extends EventEmitter {
   private readonly liveHeaders = new Map<string, CustomHeader[]>();
   private readonly livePasswords = new Map<string, string>();
   private readonly pausedIds = new Set<string>();
-  private readonly resumeStagingDirs = new Map<string, string>();
   private readonly presence: ClientPresenceTracker;
   private prioritySeq = 1;
   private shuttingDown = false;
@@ -244,6 +252,45 @@ export class JobQueueManager extends EventEmitter {
   async init(): Promise<void> {
     await verifyWritableDirectory(this.config.stagingDir, 'STAGING_DIR');
     this.jobs = (await this.store.init()).map(redactJobForOutput);
+    for (const job of this.jobs) {
+      if (isActiveOrQueuedStatus(job.status)) await this.recoverInterruptedJob(job);
+    }
+    await this.store.save(this.jobs);
+    this.pumpQueue();
+  }
+
+  private async recoverInterruptedJob(job: Job): Promise<void> {
+    if (this.hasLostCredentials(job)) {
+      job.stoppedAt = job.status;
+      job.status = 'failed';
+      job.phaseLabel = 'Interrupted';
+      job.error = LOST_CREDENTIALS_MESSAGE;
+      job.errorInfo = describeJobError(job.error);
+      job.finishedAt = new Date().toISOString();
+      await this.discardStaging(job);
+      this.appendLog(job, `ERROR: ${job.error}`);
+      return;
+    }
+    if (job.status !== 'queued') this.appendLog(job, 'Server restarted; continuing this job');
+    job.status = 'queued';
+    job.phaseLabel = 'Queued';
+  }
+
+  /** Credentials live in memory only, so a job that needs them cannot survive a restart. */
+  private hasLostCredentials(job: Job): boolean {
+    const lostHeaders =
+      job.headers.some((h) => h.value === REDACTED_VALUE) && !this.liveHeaders.has(job.id);
+    return lostHeaders || Boolean(job.hasArchivePassword && !this.livePasswords.has(job.id));
+  }
+
+  private assertCredentials(job: Job): void {
+    if (this.hasLostCredentials(job)) throw new Error(LOST_CREDENTIALS_MESSAGE);
+  }
+
+  private async discardStaging(job: Job): Promise<void> {
+    job.stagingRun = undefined;
+    job.uploadDir = undefined;
+    await this.removeJobStagingDirs(job.id);
   }
 
   listJobs(): Job[] {
@@ -379,6 +426,7 @@ export class JobQueueManager extends EventEmitter {
         ytDlpFormat,
         autoExtract,
         autoRefreshJellyfin,
+        hasArchivePassword: archivePassword && autoExtract ? true : undefined,
         headers: redactedHeaders,
         status: 'queued',
         phaseLabel: 'Queued',
@@ -410,8 +458,7 @@ export class JobQueueManager extends EventEmitter {
       this.liveHeaders.delete(id);
       this.livePasswords.delete(id);
       this.pausedIds.delete(id);
-      this.resumeStagingDirs.delete(id);
-      await this.removeJobStagingDirs(id);
+      await this.discardStaging(job);
       this.appendLog(job, 'Cancelled before completion');
       await this.store.save(this.jobs);
       this.emitJob(job, true);
@@ -464,6 +511,7 @@ export class JobQueueManager extends EventEmitter {
     if (job.status !== 'paused') {
       throw new Error('Only paused jobs can be resumed');
     }
+    this.assertCredentials(job);
 
     await validatePublicUrl(job.url);
 
@@ -499,6 +547,7 @@ export class JobQueueManager extends EventEmitter {
 
     for (const job of targets) {
       try {
+        this.assertCredentials(job);
         await validatePublicUrl(job.url);
       } catch {
         continue;
@@ -537,8 +586,7 @@ export class JobQueueManager extends EventEmitter {
         this.liveHeaders.delete(job.id);
         this.livePasswords.delete(job.id);
         this.pausedIds.delete(job.id);
-        this.resumeStagingDirs.delete(job.id);
-        await this.removeJobStagingDirs(job.id);
+        await this.discardStaging(job);
         this.appendLog(job, 'Cancelled (bulk cancel)');
         cancelled += 1;
         continue;
@@ -570,6 +618,7 @@ export class JobQueueManager extends EventEmitter {
     if (job.status !== 'failed' && job.status !== 'cancelled') {
       throw new Error('Only failed or cancelled jobs can be retried');
     }
+    this.assertCredentials(job);
 
     await validatePublicUrl(job.url);
 
@@ -606,7 +655,6 @@ export class JobQueueManager extends EventEmitter {
     this.jobs = this.jobs.filter((j) => j.id !== id);
     this.liveHeaders.delete(id);
     this.livePasswords.delete(id);
-    this.resumeStagingDirs.delete(id);
     await this.removeJobStagingDirs(id);
     await this.store.save(this.jobs);
     this.emit('jobs-changed', this.listJobs());
@@ -620,7 +668,6 @@ export class JobQueueManager extends EventEmitter {
       for (const removed of removedJobs) {
         this.liveHeaders.delete(removed.id);
         this.livePasswords.delete(removed.id);
-        this.resumeStagingDirs.delete(removed.id);
       }
       await Promise.all(removedJobs.map((j) => this.removeJobStagingDirs(j.id)));
       await this.store.save(this.jobs);
@@ -697,16 +744,14 @@ export class JobQueueManager extends EventEmitter {
   private async runJob(job: Job, controller?: AbortController): Promise<void> {
     const activeController = controller ?? this.activeControllers.get(job.id) ?? new AbortController();
     this.activeControllers.set(job.id, activeController);
-    const runId = crypto.randomUUID().slice(0, 8);
-    const jobStagingRoot = path.join(this.config.stagingDir, job.id);
-    const resumedDir = this.resumeStagingDirs.get(job.id);
-    this.resumeStagingDirs.delete(job.id);
-    const jobStagingDir = resumedDir ?? path.join(jobStagingRoot, runId);
+    job.stagingRun ??= crypto.randomUUID().slice(0, 8);
+    const jobStagingDir = path.join(this.config.stagingDir, job.id, path.basename(job.stagingRun));
 
     let outcome:
       | { status: 'completed' }
       | { status: 'paused' }
       | { status: 'cancelled' }
+      | { status: 'interrupted' }
       | { status: 'failed'; error: string } = { status: 'failed', error: 'Transfer failed' };
 
     try {
@@ -740,6 +785,8 @@ export class JobQueueManager extends EventEmitter {
       const msg = (err as Error).message || 'Transfer failed';
       if (this.pausedIds.has(job.id)) {
         outcome = { status: 'paused' };
+      } else if (this.shuttingDown) {
+        outcome = { status: 'interrupted' };
       } else if (activeController.signal.aborted || msg === 'Cancelled') {
         outcome = { status: 'cancelled' };
       } else {
@@ -750,9 +797,6 @@ export class JobQueueManager extends EventEmitter {
       job.stoppedAt = outcome.status === 'completed' ? undefined : job.status;
 
       if (outcome.status === 'paused') {
-        if (job.mode === 'staged') {
-          this.resumeStagingDirs.set(job.id, jobStagingDir);
-        }
         job.status = 'paused';
         job.phaseLabel = 'Paused';
         job.progress = {
@@ -761,11 +805,13 @@ export class JobQueueManager extends EventEmitter {
           etaSeconds: null,
         };
         this.appendLog(job, 'Job paused (staging preserved for resume)');
+      } else if (outcome.status === 'interrupted') {
+        job.status = 'queued';
+        job.phaseLabel = 'Queued';
+        job.stoppedAt = undefined;
+        this.appendLog(job, 'Server is shutting down; this job continues after the restart');
       } else {
-        if (job.mode === 'staged') {
-          await fs.rm(jobStagingDir, { recursive: true, force: true }).catch(() => {});
-          await fs.rmdir(jobStagingRoot).catch(() => {});
-        }
+        await this.discardStaging(job);
 
         if (outcome.status === 'completed') {
           job.status = 'completed';
@@ -895,6 +941,7 @@ export class JobQueueManager extends EventEmitter {
         progress: defaultProgress(),
         logs: [`[${new Date().toISOString()}] Queued from folder ${folderUrl}`],
         startedAt: undefined,
+        stagingRun: undefined,
       };
     });
 
@@ -981,6 +1028,16 @@ export class JobQueueManager extends EventEmitter {
       throw new Error(
         `Insufficient VPS disk space (${freeGb} GB free; minimum ${minGb} GB required)`,
       );
+    }
+
+    if (job.uploadDir !== undefined) {
+      const readyDir = path.join(jobStagingDir, path.basename(job.uploadDir));
+      if ((await listRemainingFiles(readyDir)).length > 0) {
+        this.appendLog(job, 'Files are already downloaded; continuing with the upload');
+        await this.uploadStagedFiles(job, readyDir, signal);
+        return;
+      }
+      job.uploadDir = undefined;
     }
 
     await fs.mkdir(jobStagingDir, { recursive: true });
@@ -1128,6 +1185,16 @@ export class JobQueueManager extends EventEmitter {
       uploadSourceDir = extractDir;
     }
 
+    job.uploadDir = path.relative(jobStagingDir, uploadSourceDir);
+    await this.store.save(this.jobs);
+    await this.uploadStagedFiles(job, uploadSourceDir, signal);
+  }
+
+  private async uploadStagedFiles(
+    job: Job,
+    uploadSourceDir: string,
+    signal: AbortSignal,
+  ): Promise<void> {
     job.status = 'uploading';
     job.phaseLabel = 'Uploading to Google Drive';
     job.progress = defaultProgress();

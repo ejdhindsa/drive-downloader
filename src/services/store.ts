@@ -78,9 +78,7 @@ export class JobStore {
 
     const stored = rows.map((row) => JSON.parse(row.data) as Job);
     const imported = rows.length === 0 ? await this.importLegacyJobs() : [];
-    const jobs = [...stored, ...imported].map(markInterrupted);
-    await this.save(jobs);
-    return jobs;
+    return [...stored, ...imported];
   }
 
   private async importLegacyJobs(): Promise<Job[]> {
@@ -141,17 +139,4 @@ export class JobStore {
     this.db = null;
     closeDatabase(this.dataDir);
   }
-}
-
-function markInterrupted(job: Job): Job {
-  if (!isActiveOrQueuedStatus(job.status)) return job;
-  const now = new Date().toISOString();
-  return {
-    ...job,
-    status: 'failed',
-    phaseLabel: 'Interrupted',
-    error: 'Container restarted while job was in progress. Click Retry to resume.',
-    finishedAt: now,
-    logs: [...(job.logs ?? []), `[${now}] Interrupted by container restart`].slice(-100),
-  };
 }

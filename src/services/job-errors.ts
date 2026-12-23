@@ -7,6 +7,13 @@ interface ErrorRule extends JobErrorInfo {
 // First match wins, so specific causes come before the generic HTTP and network rules.
 const RULES: ErrorRule[] = [
   {
+    code: 'lost-credentials',
+    pattern: /never saved to disk/i,
+    title: 'The login details for this job are gone',
+    hint: 'Headers and archive passwords stay in memory only. Queue the link again with them.',
+    retryable: false,
+  },
+  {
     code: 'missing-tool',
     pattern: /spawn \S+ ENOENT|not found in PATH|yt-dlp is not installed/i,
     title: 'A download tool is missing on the server',
