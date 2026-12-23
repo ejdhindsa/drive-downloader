@@ -20,6 +20,7 @@ import type {
   JobSource,
   ResolvedTarget,
 } from '../types';
+import { parseChecksum, verifyChecksum } from '../utils/checksum';
 import { attachAbortKill } from '../utils/process';
 import {
   isSensitiveHeaderName,
@@ -402,6 +403,13 @@ export class JobQueueManager extends EventEmitter {
     }
 
     const startAt = sanitizeStartAt(req.startAt);
+    const checksum = parseChecksum(req.checksum);
+    if (checksum && urls.length > 1) {
+      throw new Error('A checksum can only be used with a single URL');
+    }
+    if (checksum && req.mode === 'direct') {
+      throw new Error('Checksums are only supported in Staged mode');
+    }
     const sources = new Map<string, JobSource>();
     for (const [rawKey, source] of Object.entries(req.sources ?? {})) {
       if (typeof source?.url !== 'string' || !urls.includes(rawKey)) continue;
@@ -478,6 +486,7 @@ export class JobQueueManager extends EventEmitter {
         autoExtract,
         autoRefreshJellyfin,
         hasArchivePassword: archivePassword && autoExtract ? true : undefined,
+        checksum,
         headers: redactedHeaders,
         status: 'queued',
         phaseLabel: startAt ? 'Scheduled' : 'Queued',
@@ -1093,11 +1102,16 @@ export class JobQueueManager extends EventEmitter {
         logs: [`[${new Date().toISOString()}] Queued from folder ${folderUrl}`],
         startedAt: undefined,
         stagingRun: undefined,
+        checksum: undefined,
       };
     });
 
     if (job.customFilename) {
       this.appendLog(job, 'Custom filename ignored because the link is a folder');
+    }
+    if (job.checksum) {
+      this.appendLog(job, 'Checksum ignored because the link is a folder');
+      job.checksum = undefined;
     }
     Object.assign(job, fieldsFor(first));
     this.appendLog(job, `Folder expanded into ${groups.length} transfer(s)`);
@@ -1260,6 +1274,12 @@ export class JobQueueManager extends EventEmitter {
         this.emitJob(job, true);
 
         await this.runAria2c(job, target.downloadUrl, partHeaders, jobStagingDir, signal, partFilename);
+        await this.verifyDownload(
+          job,
+          target,
+          path.join(jobStagingDir, partFilename ?? job.resolvedFilename ?? ''),
+          signal,
+        );
       }
     }
 
@@ -1339,6 +1359,20 @@ export class JobQueueManager extends EventEmitter {
     job.uploadDir = path.relative(jobStagingDir, uploadSourceDir);
     await this.store.save(this.jobs);
     await this.uploadStagedFiles(job, uploadSourceDir, signal);
+  }
+
+  private async verifyDownload(
+    job: Job,
+    target: ResolvedTarget,
+    filePath: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const expected = job.checksum ?? target.checksum;
+    if (!expected) return;
+    job.phaseLabel = `Checking ${expected.algorithm}`;
+    this.emitJob(job, true);
+    await verifyChecksum(filePath, expected, signal);
+    this.appendLog(job, `Checksum verified (${expected.algorithm} ${expected.value})`);
   }
 
   private async uploadStagedFiles(

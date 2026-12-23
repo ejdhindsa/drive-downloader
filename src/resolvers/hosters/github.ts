@@ -1,3 +1,4 @@
+import { toChecksum } from '../../utils/checksum';
 import { readBoundedText, safeFetch } from '../../utils/security';
 import type { ResolvedTarget } from '../../types';
 import type { ResolverContext, ResolverOutput, UrlResolver } from '../types';
@@ -8,6 +9,7 @@ interface GitHubReleaseAsset {
   size?: number;
   content_type?: string;
   browser_download_url?: string;
+  digest?: string;
 }
 
 interface GitHubReleaseResponse {
@@ -99,6 +101,7 @@ export const githubResolver: UrlResolver = {
             ? asset.size
             : undefined,
         mimeType: typeof asset.content_type === 'string' ? asset.content_type : undefined,
+        checksum: toChecksum('sha256', asset.digest?.replace(/^sha256:/, '')),
         sourceUrl: url.toString(),
         hoster: 'GitHub',
       });
