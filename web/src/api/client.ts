@@ -7,6 +7,7 @@ import type {
   InspectPayload,
   InspectResponse,
   Job,
+  MediaPreviewItem,
   RefreshResponse,
   SystemStatsResponse,
   YtDlpStatus,
@@ -188,4 +189,13 @@ export function removeYtDlpCookies(): Promise<{ cookies: boolean }> {
 
 export function updateYtDlp(): Promise<YtDlpStatus> {
   return requestJson<YtDlpStatus>('/api/ytdlp/update', { method: 'POST' });
+}
+
+export async function previewMediaNames(names: string[]): Promise<MediaPreviewItem[]> {
+  const data = await requestJson<{ items: MediaPreviewItem[] }>('/api/media/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ names }),
+  });
+  return data.items;
 }

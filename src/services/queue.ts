@@ -47,6 +47,7 @@ import {
 } from './extractor';
 import { TransferHistory } from './history';
 import { describeJobError } from './job-errors';
+import { type MediaLookup, organizeMediaFiles } from './media-naming';
 import { refreshMediaTargets } from './media-refresh';
 import { ClientPresenceTracker, dispatchJobNotification } from './notifications';
 import {
@@ -63,6 +64,7 @@ import {
   trimJobHistory,
   verifyWritableDirectory,
 } from './store';
+import { createTmdbLookup } from './tmdb';
 import { runYtDlpDownload, sanitizeYtDlpFormat, sanitizeYtDlpOptions } from './ytdlp';
 
 function parseSizeToBytes(rawValue: string, unit: string): number {
@@ -267,6 +269,7 @@ export class JobQueueManager extends EventEmitter {
   private readonly uploadPhaseIds = new Set<string>();
   private readonly uploadWaiters: Array<() => void> = [];
   private uploadsRunning = 0;
+  private mediaLookup: MediaLookup | undefined;
   private wakeTimer: NodeJS.Timeout | undefined;
   private prioritySeq = 1;
   private shuttingDown = false;
@@ -456,6 +459,7 @@ export class JobQueueManager extends EventEmitter {
     }
     const autoExtract = mode === 'staged' ? Boolean(req.autoExtract) : false;
     const autoRefreshJellyfin = Boolean(req.autoRefreshJellyfin);
+    const renameMedia = mode === 'staged' && req.renameMedia ? true : undefined;
 
     // Validate all URLs (including SSRF DNS lookup) before accepting the batch.
     const validatedUrls: string[] = [];
@@ -508,6 +512,7 @@ export class JobQueueManager extends EventEmitter {
         ytDlpOptions,
         autoExtract,
         autoRefreshJellyfin,
+        renameMedia,
         hasArchivePassword: archivePassword && autoExtract ? true : undefined,
         checksum,
         headers: redactedHeaders,
@@ -1306,7 +1311,8 @@ export class JobQueueManager extends EventEmitter {
 
       const partFilename = isMultiPart ? target.filename : job.customFilename || target.filename;
       const willExtract = job.autoExtract && detectArchiveFormat(partFilename ?? '') !== null;
-      if (!isMultiPart && !willExtract && target.engine !== 'yt-dlp') {
+      const nameIsFinal = !willExtract && !job.renameMedia && target.engine !== 'yt-dlp';
+      if (!isMultiPart && nameIsFinal) {
         await this.assertNotInDrive(job, partFilename);
       }
 
@@ -1424,9 +1430,31 @@ export class JobQueueManager extends EventEmitter {
       uploadSourceDir = extractDir;
     }
 
+    if (job.renameMedia) await this.renameMediaFiles(job, uploadSourceDir);
+
     job.uploadDir = path.relative(jobStagingDir, uploadSourceDir);
     await this.store.save(this.jobs);
     await this.uploadStagedFiles(job, uploadSourceDir, signal);
+  }
+
+  private async renameMediaFiles(job: Job, dir: string): Promise<void> {
+    job.phaseLabel = 'Renaming for Jellyfin';
+    this.emitJob(job, true);
+    const renamed = await organizeMediaFiles(dir, {
+      context: [job.resolvedFilename ?? ''],
+      lookup: this.getMediaLookup(),
+      createFolders: job.subfolder === '',
+      onLog: (line) => this.appendLog(job, line),
+    });
+    if (renamed.length === 1) job.resolvedFilename = path.basename(renamed[0]);
+  }
+
+  getMediaLookup(): MediaLookup | undefined {
+    if (!this.config.tmdbApiKey) return undefined;
+    this.mediaLookup ??= createTmdbLookup(this.config.tmdbApiKey, {
+      onError: (message) => console.warn(`TMDB lookup failed: ${message}`),
+    });
+    return this.mediaLookup;
   }
 
   private async verifyDownload(

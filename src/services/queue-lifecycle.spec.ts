@@ -286,6 +286,26 @@ describe('duplicate detection', () => {
   });
 });
 
+describe('media renaming', () => {
+  it('creates library folders at the top level but only renames inside a chosen subfolder', async () => {
+    harness = await createQueueHarness();
+    const url = 'https://93.184.216.34/Dune.2021.1080p.mkv';
+    const [top] = await harness.enqueue({ urls: [url], renameMedia: true });
+    const done = await harness.waitForStatus(top.id, 'completed');
+    expect(done.resolvedFilename).toBe('Dune (2021).mkv');
+
+    const other = 'https://93.184.216.34/Heat.1995.mkv';
+    const [nested] = await harness.enqueue({
+      urls: [other],
+      renameMedia: true,
+      existingSubfolder: 'Classics',
+    });
+    await harness.waitForStatus(nested.id, 'completed');
+    const drive = await fs.readdir(path.join(harness.stubDir, 'drive'), { recursive: true });
+    expect(drive.sort()).toEqual(['Dune (2021)', 'Dune (2021)/Dune (2021).mkv', 'Heat (1995).mkv']);
+  });
+});
+
 describe('the step a job stopped at', () => {
   it('records a download failure and an upload failure separately', async () => {
     harness = await createQueueHarness();
