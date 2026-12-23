@@ -175,7 +175,7 @@ class TransferStore {
     const body =
       job.status === 'completed'
         ? `${name} uploaded to ${job.destinationRemote}`
-        : `${name} failed: ${job.error || 'Transfer failed'}`;
+        : `${name} failed: ${job.errorInfo?.title || job.error || 'Transfer failed'}`;
 
     const notification = new Notification(title, {
       body,

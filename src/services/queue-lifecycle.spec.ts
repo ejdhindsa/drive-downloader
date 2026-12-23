@@ -19,7 +19,10 @@ describe('the step a job stopped at', () => {
     await fs.rm(downloadFail);
     await fs.writeFile(path.join(harness.stubDir, 'rclone.fail'), 'storageQuotaExceeded\n');
     await harness.queue.retryJob(first.id);
-    await waitFor(() => harness.queue.getJob(first.id)?.stoppedAt === 'uploading');
-    expect(harness.queue.getJob(first.id)?.status).toBe('failed');
+    await waitFor(() => {
+      const job = harness.queue.getJob(first.id);
+      return job?.status === 'failed' && job.stoppedAt === 'uploading';
+    });
+    expect(harness.queue.getJob(first.id)?.errorInfo?.code).toBe('drive-full');
   });
 });

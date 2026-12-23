@@ -36,6 +36,7 @@ import {
   pickEntryArchiveFile,
   sanitizeArchivePassword,
 } from './extractor';
+import { describeJobError } from './job-errors';
 import { refreshMediaTargets } from './media-refresh';
 import { ClientPresenceTracker, dispatchJobNotification } from './notifications';
 import { assertNoSkippedFiles, runRcloneCopyUrl, runRcloneMove } from './rclone';
@@ -505,6 +506,7 @@ export class JobQueueManager extends EventEmitter {
       job.status = 'queued';
       job.phaseLabel = 'Queued';
       job.error = undefined;
+      job.errorInfo = undefined;
       job.startedAt = undefined;
       job.finishedAt = undefined;
       job.progress = defaultProgress();
@@ -574,6 +576,7 @@ export class JobQueueManager extends EventEmitter {
     job.status = 'queued';
     job.phaseLabel = 'Queued';
     job.error = undefined;
+    job.errorInfo = undefined;
     job.startedAt = undefined;
     job.finishedAt = undefined;
     job.progress = defaultProgress();
@@ -780,6 +783,7 @@ export class JobQueueManager extends EventEmitter {
           job.status = 'cancelled';
           job.phaseLabel = 'Cancelled';
           job.error = undefined;
+          job.errorInfo = undefined;
           job.finishedAt = new Date().toISOString();
           this.liveHeaders.delete(job.id);
           this.livePasswords.delete(job.id);
@@ -788,6 +792,7 @@ export class JobQueueManager extends EventEmitter {
           job.status = 'failed';
           job.phaseLabel = 'Failed';
           job.error = outcome.error;
+          job.errorInfo = describeJobError(outcome.error);
           job.finishedAt = new Date().toISOString();
           this.appendLog(job, `ERROR: ${outcome.error}`);
         }

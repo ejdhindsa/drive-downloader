@@ -33,6 +33,13 @@ export interface JobSource {
   name?: string;
 }
 
+export interface JobErrorInfo {
+  code: string;
+  title: string;
+  hint: string;
+  retryable: boolean;
+}
+
 export interface Job {
   id: string;
   url: string;
@@ -54,6 +61,7 @@ export interface Job {
   progress: JobProgress;
   logs: string[];
   error?: string;
+  errorInfo?: JobErrorInfo;
   stoppedAt?: JobStatus;
   createdAt: string;
   startedAt?: string;
