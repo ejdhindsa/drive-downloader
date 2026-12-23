@@ -222,13 +222,23 @@ const FORMAT_ARGS: Record<YtDlpFormat, string[]> = {
   'audio-opus': audioOnly('opus'),
 };
 
+const SUBTITLE_REGIONS: Record<string, string[]> = {
+  en: ['US', 'GB'],
+  es: ['ES', '419'],
+  pt: ['BR', 'PT'],
+  zh: ['Hans', 'Hant'],
+};
+
 function buildOptionArgs(options: YtDlpOptions = {}): string[] {
   const args: string[] = [];
   if (options.subtitles) {
     const lang = options.subtitleLanguage ?? 'en';
-    // The upper-case region keeps "en-US" but skips machine translations such as "en-fr".
-    const langs = lang.includes('-') ? lang : `${lang},${lang}-[A-Z]{2}`;
-    args.push('--write-subs', '--write-auto-subs', '--sub-langs', langs, '--convert-subs', 'srt');
+    // Named regions only: a pattern would also match machine translations such as "en-fr".
+    const regions = (SUBTITLE_REGIONS[lang] ?? []).map((region) => `${lang}-${region}`);
+    args.push('--write-subs', '--write-auto-subs', '--convert-subs', 'srt');
+    args.push('--sub-langs', [lang, `${lang}-orig`, ...regions].join(','));
+    // Without this, one refused subtitle file fails the whole video.
+    args.push('--ignore-errors');
   }
   if (options.metadata) {
     args.push('--embed-metadata', '--embed-chapters', '--embed-thumbnail');
