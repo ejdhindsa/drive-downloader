@@ -16,6 +16,11 @@
     {#each toasts.items as toast (toast.id)}
       <div class="toast variant-{toast.variant}">
         <span class="toast-msg">{toast.message}</span>
+        {#if toast.action}
+          <button type="button" class="toast-action" onclick={() => toasts.runAction(toast)}>
+            {toast.action.label}
+          </button>
+        {/if}
         <button
           type="button"
           class="dismiss"
@@ -81,6 +86,18 @@
 
   .toast-msg {
     word-break: break-word;
+  }
+
+  .toast-action {
+    flex-shrink: 0;
+    border: 1px solid currentColor;
+    border-radius: var(--uw-radius-md);
+    padding: var(--uw-space-1) var(--uw-space-3);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: var(--uw-font-weight-bold);
+    cursor: pointer;
   }
 
   .dismiss {

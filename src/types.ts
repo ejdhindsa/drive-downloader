@@ -140,6 +140,26 @@ export interface CreateJobsRequest {
   headers?: CustomHeader[];
 }
 
+export type PresetOptions = Partial<
+  Pick<
+    CreateJobsRequest,
+    | 'mode'
+    | 'conflictPolicy'
+    | 'ytDlpFormat'
+    | 'ytDlpOptions'
+    | 'autoExtract'
+    | 'autoRefreshJellyfin'
+    | 'renameMedia'
+  >
+>;
+
+export interface DestinationPreset {
+  id: string;
+  name: string;
+  path: string;
+  options: PresetOptions;
+}
+
 export interface DiskStatus {
   freeBytes: number;
   totalBytes: number;

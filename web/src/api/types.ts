@@ -191,6 +191,26 @@ export interface CreateJobsPayload {
   headers?: CustomHeader[];
 }
 
+export type PresetOptions = Partial<
+  Pick<
+    CreateJobsPayload,
+    | 'mode'
+    | 'conflictPolicy'
+    | 'ytDlpFormat'
+    | 'ytDlpOptions'
+    | 'autoExtract'
+    | 'autoRefreshJellyfin'
+    | 'renameMedia'
+  >
+>;
+
+export interface DestinationPreset {
+  id: string;
+  name: string;
+  path: string;
+  options: PresetOptions;
+}
+
 export interface RefreshResponse {
   rcloneRefreshed: boolean;
   jellyfinRefreshed: boolean;
