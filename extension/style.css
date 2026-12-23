@@ -107,3 +107,7 @@ button:disabled {
 [data-tone='bad'] {
   color: var(--bad);
 }
+
+[hidden] {
+  display: none !important;
+}
