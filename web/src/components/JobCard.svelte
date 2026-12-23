@@ -949,14 +949,17 @@
     }
 
     .card-footer {
-      flex-direction: column;
+      flex-flow: column nowrap;
       align-items: stretch;
     }
 
     .actions {
-      display: grid;
-      flex: none;
-      grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+      display: flex;
+      flex-wrap: wrap;
+    }
+
+    .actions .btn {
+      flex: 1 1 auto;
     }
 
     .btn,
