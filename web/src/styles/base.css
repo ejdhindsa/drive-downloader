@@ -58,3 +58,46 @@ button.secondary:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+.settings-section {
+  display: grid;
+  gap: var(--uw-space-3);
+}
+
+.settings-section + .settings-section {
+  padding-top: var(--uw-space-4);
+  border-top: 1px solid var(--uw-border-subtle);
+}
+
+.settings-section h3 {
+  font-size: var(--uw-font-size-base);
+  font-weight: var(--uw-font-weight-bold);
+}
+
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-3);
+}
+
+.settings-row > :first-child {
+  flex: 1 1 16rem;
+}
+
+.settings-row strong {
+  font-size: var(--uw-font-size-sm);
+}
+
+.settings-row p {
+  margin-top: var(--uw-space-1);
+  color: var(--uw-fg-muted);
+  font-size: var(--uw-font-size-xs);
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--uw-space-2);
+}

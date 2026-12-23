@@ -9,6 +9,7 @@ import type {
   Job,
   RefreshResponse,
   SystemStatsResponse,
+  YtDlpStatus,
 } from './types';
 
 export class DuplicateTransferError extends Error {
@@ -167,4 +168,20 @@ export async function sendPresenceHeartbeat(): Promise<void> {
   } catch {
     // Presence heartbeats are best-effort.
   }
+}
+
+export function fetchYtDlpStatus(): Promise<YtDlpStatus> {
+  return requestJson<YtDlpStatus>('/api/ytdlp');
+}
+
+export function uploadYtDlpCookies(cookies: string): Promise<{ cookies: boolean }> {
+  return requestJson('/api/ytdlp/cookies', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cookies }),
+  });
+}
+
+export function removeYtDlpCookies(): Promise<{ cookies: boolean }> {
+  return requestJson('/api/ytdlp/cookies', { method: 'DELETE' });
 }

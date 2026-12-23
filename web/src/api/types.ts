@@ -116,6 +116,11 @@ export interface AppConfigResponse {
   disk: DiskStatus;
 }
 
+export interface YtDlpStatus {
+  available: boolean;
+  cookies: boolean;
+}
+
 export interface FoldersResponse {
   root: string;
   path: string;

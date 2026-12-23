@@ -5,6 +5,7 @@ import { normalizeHosterFilename } from '../resolvers/hosters/helpers';
 import type { CustomHeader, JobProgress, ResolvedTarget, YtDlpFormat } from '../types';
 import { attachAbortKill } from '../utils/process';
 import { resolveBinary } from './extractor';
+import { withYtDlpCookies } from './ytdlp-cookies';
 
 export const VALID_YTDLP_FORMATS: readonly YtDlpFormat[] = [
   'best-mp4',
@@ -157,7 +158,7 @@ export function isAudioPlatformUrl(url: URL): boolean {
 
 export function buildYtDlpInspectArgs(
   url: string,
-  opts: { proxyUrl?: string; headers?: CustomHeader[] } = {},
+  opts: { proxyUrl?: string; headers?: CustomHeader[]; cookiesPath?: string } = {},
 ): string[] {
   const args = ['--flat-playlist', '-J', '--no-warnings', '--no-config', '--socket-timeout', '15'];
   if (opts.proxyUrl) {
@@ -166,6 +167,7 @@ export function buildYtDlpInspectArgs(
   for (const h of opts.headers ?? []) {
     args.push('--add-header', `${h.name}: ${h.value}`);
   }
+  if (opts.cookiesPath) args.push('--cookies', opts.cookiesPath);
   args.push('--', url);
   return args;
 }
@@ -181,6 +183,7 @@ export function buildYtDlpDownloadArgs(opts: {
   customFilename?: string;
   proxyUrl?: string;
   headers?: CustomHeader[];
+  cookiesPath?: string;
 }): string[] {
   const format = opts.format ?? 'best-mp4';
   const args = [
@@ -244,6 +247,7 @@ export function buildYtDlpDownloadArgs(opts: {
   for (const h of opts.headers ?? []) {
     args.push('--add-header', `${h.name}: ${h.value}`);
   }
+  if (opts.cookiesPath) args.push('--cookies', opts.cookiesPath);
   args.push('--', opts.url);
   return args;
 }
@@ -442,35 +446,15 @@ export function parseYtDlpInspectJson(
   };
 }
 
-export async function inspectWithYtDlp(
-  url: URL,
-  opts: {
-    signal: AbortSignal;
-    proxyUrl?: string;
-    headers?: CustomHeader[];
-    binaryPath?: string;
-  },
-): Promise<{ items: ResolvedTarget[]; warnings: string[] }> {
-  const binary = opts.binaryPath ?? (await detectYtDlpBinary());
-  if (!binary) {
-    throw new Error(
-      'yt-dlp is not installed on this server (install yt-dlp and ffmpeg to download from video/audio platforms)',
-    );
-  }
-
-  const args = buildYtDlpInspectArgs(url.toString(), {
-    proxyUrl: opts.proxyUrl,
-    headers: opts.headers,
-  });
-
-  const stdout = await new Promise<string>((resolve, reject) => {
-    if (opts.signal.aborted) {
+function captureYtDlpJson(binary: string, args: string[], signal: AbortSignal): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    if (signal.aborted) {
       reject(new Error('Cancelled'));
       return;
     }
 
     const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    const abortHandle = attachAbortKill(child, opts.signal);
+    const abortHandle = attachAbortKill(child, signal);
     const chunks: Buffer[] = [];
     let totalBytes = 0;
     let stderrTail = '';
@@ -495,7 +479,7 @@ export async function inspectWithYtDlp(
 
     child.on('close', (code) => {
       abortHandle.cleanup();
-      if (abortHandle.wasAborted() || opts.signal.aborted) {
+      if (abortHandle.wasAborted() || signal.aborted) {
         reject(new Error('Cancelled'));
         return;
       }
@@ -511,8 +495,41 @@ export async function inspectWithYtDlp(
       }
     });
   });
+}
+
+export async function inspectWithYtDlp(
+  url: URL,
+  opts: {
+    signal: AbortSignal;
+    proxyUrl?: string;
+    headers?: CustomHeader[];
+    binaryPath?: string;
+  },
+): Promise<{ items: ResolvedTarget[]; warnings: string[] }> {
+  const binary = opts.binaryPath ?? (await detectYtDlpBinary());
+  if (!binary) {
+    throw new Error(
+      'yt-dlp is not installed on this server (install yt-dlp and ffmpeg to download from video/audio platforms)',
+    );
+  }
+
+  const stdout = await withYtDlpCookies((cookiesPath) => {
+    const args = buildYtDlpInspectArgs(url.toString(), {
+      proxyUrl: opts.proxyUrl,
+      headers: opts.headers,
+      cookiesPath,
+    });
+    return captureYtDlpJson(binary, args, opts.signal);
+  });
 
   return parseYtDlpInspectJson(stdout, url);
+}
+
+interface YtDlpCallbacks {
+  signal: AbortSignal;
+  onProgress: (progress: JobProgress) => void;
+  onLog: (line: string) => void;
+  onFilename?: (filename: string) => void;
 }
 
 export async function runYtDlpDownload(
@@ -525,12 +542,7 @@ export async function runYtDlpDownload(
     headers?: CustomHeader[];
     binaryPath?: string;
   },
-  callbacks: {
-    signal: AbortSignal;
-    onProgress: (progress: JobProgress) => void;
-    onLog: (line: string) => void;
-    onFilename?: (filename: string) => void;
-  },
+  callbacks: YtDlpCallbacks,
 ): Promise<void> {
   const binary = opts.binaryPath ?? (await detectYtDlpBinary());
   if (!binary) {
@@ -539,9 +551,13 @@ export async function runYtDlpDownload(
     );
   }
 
-  const args = buildYtDlpDownloadArgs(opts);
+  await withYtDlpCookies((cookiesPath) =>
+    runYtDlp(binary, buildYtDlpDownloadArgs({ ...opts, cookiesPath }), callbacks),
+  );
+}
 
-  await new Promise<void>((resolve, reject) => {
+function runYtDlp(binary: string, args: string[], callbacks: YtDlpCallbacks): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
     if (callbacks.signal.aborted) {
       reject(new Error('Cancelled'));
       return;
