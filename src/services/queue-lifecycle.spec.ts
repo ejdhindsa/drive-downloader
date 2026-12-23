@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type QueueHarness, createQueueHarness } from '../testing/harness';
+import { type QueueHarness, createQueueHarness, waitFor } from '../testing/harness';
 
 const URL_A = 'https://93.184.216.34/a.bin';
 
@@ -19,7 +19,7 @@ describe('the step a job stopped at', () => {
     await fs.rm(downloadFail);
     await fs.writeFile(path.join(harness.stubDir, 'rclone.fail'), 'storageQuotaExceeded\n');
     await harness.queue.retryJob(first.id);
-    await harness.waitForStatus(first.id, 'uploading').catch(() => {});
-    expect((await harness.waitForStatus(first.id, 'failed')).stoppedAt).toBe('uploading');
+    await waitFor(() => harness.queue.getJob(first.id)?.stoppedAt === 'uploading');
+    expect(harness.queue.getJob(first.id)?.status).toBe('failed');
   });
 });
