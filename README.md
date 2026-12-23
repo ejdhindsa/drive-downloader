@@ -43,7 +43,7 @@ Paste a link, pick a folder, and the file lands in Google Drive. Self-hosted, bu
 - Destination presets, a phone layout with swipes, and an installable web app.
 - Themes: Light, Dark, Auto and BlackFox.
 - Lifetime stats, optional sounds and confetti, narrated logs, and a fox.
-- Discord, ntfy, Telegram and browser notifications that stay quiet while you are active.
+- Discord, ntfy and Telegram alerts, grouped when transfers end together. Browser pop-ups stay quiet while you are active.
 
 ## Command line
 

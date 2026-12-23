@@ -1,4 +1,4 @@
-import { fetchConfig, fetchJobs, fetchStats, sendPresenceHeartbeat } from '../api/client';
+import { fetchConfig, fetchJobs, fetchStats } from '../api/client';
 import type {
   AppConfigResponse,
   ConnectionState,
@@ -95,10 +95,8 @@ class TransferStore {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private configTimer: ReturnType<typeof setInterval> | null = null;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
-  private presenceTimer: ReturnType<typeof setInterval> | null = null;
   private telemetryOpen = false;
   private lastActiveAt = Date.now();
-  private lastHeartbeatAt = 0;
 
   async refreshConfig() {
     try {
@@ -261,18 +259,9 @@ class TransferStore {
     this.rescheduleStatsTimer();
 
     this.lastActiveAt = Date.now();
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      this.lastHeartbeatAt = this.lastActiveAt;
-      void sendPresenceHeartbeat();
-    }
 
     const recordInteraction = () => {
-      const now = Date.now();
-      this.lastActiveAt = now;
-      if (now - this.lastHeartbeatAt >= 30_000) {
-        this.lastHeartbeatAt = now;
-        void sendPresenceHeartbeat();
-      }
+      this.lastActiveAt = Date.now();
     };
 
     const throttledMouseMove = () => {
@@ -293,16 +282,6 @@ class TransferStore {
       window.addEventListener('focus', recordInteraction);
       window.addEventListener('mousemove', throttledMouseMove);
       document.addEventListener('visibilitychange', onVisibilityChange);
-      this.presenceTimer = setInterval(() => {
-        const thresholdMs = (this.config?.notifyInactiveSeconds ?? 300) * 1000;
-        if (
-          document.visibilityState === 'visible' &&
-          (thresholdMs === 0 || Date.now() - this.lastActiveAt < thresholdMs)
-        ) {
-          this.lastHeartbeatAt = Date.now();
-          void sendPresenceHeartbeat();
-        }
-      }, 45_000);
     }
 
     const es = new EventSource('/api/events');
@@ -337,10 +316,6 @@ class TransferStore {
       if (this.statsTimer) {
         clearInterval(this.statsTimer);
         this.statsTimer = null;
-      }
-      if (this.presenceTimer) {
-        clearInterval(this.presenceTimer);
-        this.presenceTimer = null;
       }
       if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         window.removeEventListener('pointerdown', recordInteraction);

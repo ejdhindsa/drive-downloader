@@ -49,7 +49,7 @@ import { TransferHistory } from './history';
 import { describeJobError } from './job-errors';
 import { type MediaLookup, organizeMediaFiles } from './media-naming';
 import { refreshMediaTargets } from './media-refresh';
-import { ClientPresenceTracker, dispatchJobNotification } from './notifications';
+import { NotificationBatcher, dispatchNotifications } from './notifications';
 import {
   assertNoSkippedFiles,
   listRemainingFiles,
@@ -286,7 +286,7 @@ export class JobQueueManager extends EventEmitter {
   private readonly liveHeaders = new Map<string, CustomHeader[]>();
   private readonly livePasswords = new Map<string, string>();
   private readonly pausedIds = new Set<string>();
-  private readonly presence: ClientPresenceTracker;
+  private readonly notifications: NotificationBatcher;
   private readonly uploadPhaseIds = new Set<string>();
   private readonly uploadWaiters: Array<() => void> = [];
   private uploadsRunning = 0;
@@ -300,13 +300,12 @@ export class JobQueueManager extends EventEmitter {
     config: AppConfig,
     store: JobStore,
     resolverRegistry?: ResolverRegistry,
-    presence?: ClientPresenceTracker,
   ) {
     super();
     this.config = config;
     this.store = store;
     this.resolverRegistry = resolverRegistry ?? createResolverRegistry();
-    this.presence = presence ?? new ClientPresenceTracker();
+    this.notifications = new NotificationBatcher((events) => dispatchNotifications(config, events));
   }
 
   getResolverRegistry(): ResolverRegistry {
@@ -315,10 +314,6 @@ export class JobQueueManager extends EventEmitter {
 
   getLifetimeStats(): LifetimeStats | undefined {
     return this.history?.lifetime();
-  }
-
-  getPresenceTracker(): ClientPresenceTracker {
-    return this.presence;
   }
 
   async init(): Promise<void> {
@@ -854,6 +849,7 @@ export class JobQueueManager extends EventEmitter {
       ]);
       if (timer) clearTimeout(timer);
     }
+    await this.notifications.flush();
     await this.store.save(this.jobs);
     this.store.close();
     this.history?.close();
@@ -1109,11 +1105,7 @@ export class JobQueueManager extends EventEmitter {
         this.emit('jobs-changed', this.listJobs());
       }
       if (outcome.status === 'completed' || outcome.status === 'failed') {
-        void dispatchJobNotification(
-          this.config,
-          { kind: outcome.status, job },
-          { presence: this.presence },
-        ).catch(() => {});
+        this.notifications.add({ kind: outcome.status, job: { ...job } });
       }
       this.pumpQueue();
     }

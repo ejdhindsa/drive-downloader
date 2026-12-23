@@ -114,11 +114,6 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
     };
   });
 
-  app.post('/api/presence', async () => {
-    queue.getPresenceTracker().markActive();
-    return { ok: true };
-  });
-
   app.get<{ Querystring: { path?: string; refresh?: string } }>(
     '/api/folders',
     async (request, reply) => {

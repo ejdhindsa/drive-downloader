@@ -1,24 +1,35 @@
 import type { AppConfig } from '../config';
-import { DEFAULT_NOTIFY_INACTIVE_SECONDS } from '../consts';
 import type { Job } from '../types';
 import { type DnsLookupFn, safeFetch } from '../utils/security';
 
-export class ClientPresenceTracker {
-  private lastActiveAt = 0;
-
-  markActive(now = Date.now()): void {
-    this.lastActiveAt = now;
-  }
-
-  getLastActiveAt(): number {
-    return this.lastActiveAt;
-  }
-
-  isClientRecentlyActive(inactiveSeconds: number, now = Date.now()): boolean {
-    if (inactiveSeconds <= 0 || this.lastActiveAt <= 0) return false;
-    return now - this.lastActiveAt < inactiveSeconds * 1000;
-  }
+export interface JobNotification {
+  kind: 'completed' | 'failed';
+  job: Pick<
+    Job,
+    'id' | 'resolvedFilename' | 'destinationRemote' | 'error' | 'errorInfo' | 'resolverName'
+  >;
 }
+
+export interface NotificationDispatchResult {
+  sent: string[];
+  errors: string[];
+}
+
+interface DispatchOptions {
+  fetchFn?: typeof fetch;
+  lookupFn?: DnsLookupFn;
+}
+
+interface Message {
+  title: string;
+  summary: string;
+  hasFailure: boolean;
+  fields: Array<{ name: string; value: string; inline: boolean }>;
+}
+
+const MAX_LISTED_JOBS = 10;
+const QUIET_MS = 4_000;
+const MAX_WAIT_MS = 20_000;
 
 export function hasConfiguredNotificationChannel(config: AppConfig): boolean {
   return Boolean(
@@ -28,163 +39,148 @@ export function hasConfiguredNotificationChannel(config: AppConfig): boolean {
   );
 }
 
-export interface NotificationDispatchResult {
-  skippedReason?: 'no_channels' | 'client_active';
-  sent: string[];
-  errors: string[];
-}
-
-function describeFailure(job: Pick<Job, 'error' | 'errorInfo'>): string {
+function describeFailure(job: JobNotification['job']): string {
   if (!job.errorInfo) return job.error || 'Transfer failed';
   return `${job.errorInfo.title}. ${job.errorInfo.hint}`;
 }
 
-export async function dispatchJobNotification(
-  config: AppConfig,
-  event: {
-    kind: 'completed' | 'failed';
-    job: Pick<Job, 'id' | 'resolvedFilename' | 'destinationRemote' | 'error' | 'errorInfo' | 'resolverName'>;
-  },
-  opts?: {
-    presence?: ClientPresenceTracker;
-    now?: number;
-    fetchFn?: typeof fetch;
-    lookupFn?: DnsLookupFn;
-  },
-): Promise<NotificationDispatchResult> {
-  if (!hasConfiguredNotificationChannel(config)) {
-    return { skippedReason: 'no_channels', sent: [], errors: [] };
-  }
+function buildMessage(events: JobNotification[]): Message {
+  const failed = events.filter((event) => event.kind === 'failed');
+  const hasFailure = failed.length > 0;
+  const nameOf = (event: JobNotification) => event.job.resolvedFilename || 'Transfer';
 
-  const now = opts?.now ?? Date.now();
-  const inactiveSeconds = config.notifyInactiveSeconds ?? DEFAULT_NOTIFY_INACTIVE_SECONDS;
-  if (opts?.presence?.isClientRecentlyActive(inactiveSeconds, now)) {
-    return { skippedReason: 'client_active', sent: [], errors: [] };
-  }
-
-  const isCompleted = event.kind === 'completed';
-  const title = isCompleted ? 'Transfer Completed' : 'Transfer Failed';
-  const itemName = event.job.resolvedFilename || 'Transfer';
-  const summary = isCompleted
-    ? `${itemName} uploaded to ${event.job.destinationRemote}`
-    : `${itemName} failed: ${describeFailure(event.job)}`;
-
-  const tasks: Array<Promise<{ channel: string; ok: boolean; error?: string }>> = [];
-
-  if (config.discordWebhookUrl) {
-    const discordUrl = config.discordWebhookUrl;
-    const fields = [
-      { name: 'Destination', value: event.job.destinationRemote, inline: true },
-      ...(event.job.resolverName
-        ? [{ name: 'Source', value: event.job.resolverName, inline: true }]
-        : []),
-    ];
-    const payload = {
-      username: 'Drive Downloader',
-      embeds: [
-        {
-          title,
-          description: summary,
-          color: isCompleted ? 0x22c55e : 0xef4444,
-          fields,
-          timestamp: new Date(now).toISOString(),
-        },
+  if (events.length === 1) {
+    const [event] = events;
+    const { job } = event;
+    return {
+      title: hasFailure ? 'Transfer Failed' : 'Transfer Completed',
+      summary: hasFailure
+        ? `${nameOf(event)} failed: ${describeFailure(job)}`
+        : `${nameOf(event)} uploaded to ${job.destinationRemote}`,
+      hasFailure,
+      fields: [
+        { name: 'Destination', value: job.destinationRemote, inline: true },
+        ...(job.resolverName ? [{ name: 'Source', value: job.resolverName, inline: true }] : []),
       ],
     };
-
-    tasks.push(
-      (async () => {
-        try {
-          const { response } = await safeFetch(discordUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'User-Agent': 'drive-downloader/1.0',
-            },
-            body: JSON.stringify(payload),
-            timeoutMs: 10_000,
-            fetchFn: opts?.fetchFn,
-            lookupFn: opts?.lookupFn,
-          });
-          await response.body?.cancel().catch(() => {});
-          return response.ok
-            ? { channel: 'discord', ok: true }
-            : { channel: 'discord', ok: false, error: `Discord returned HTTP ${response.status}` };
-        } catch (err) {
-          return {
-            channel: 'discord',
-            ok: false,
-            error: `Discord error: ${(err as Error).message}`,
-          };
-        }
-      })(),
-    );
   }
 
+  const finished = events.length - failed.length;
+  const lines = [...failed, ...events.filter((event) => event.kind === 'completed')].map((event) =>
+    event.kind === 'failed'
+      ? `✗ ${nameOf(event)}: ${event.job.errorInfo?.title ?? describeFailure(event.job)}`
+      : `✓ ${nameOf(event)}`,
+  );
+  if (lines.length > MAX_LISTED_JOBS) {
+    const hidden = lines.length - MAX_LISTED_JOBS;
+    lines.splice(MAX_LISTED_JOBS, hidden, `and ${hidden} more`);
+  }
+  const counts = [finished > 0 && `${finished} finished`, hasFailure && `${failed.length} failed`];
+  const destinations = [...new Set(events.map((event) => event.job.destinationRemote))];
+  return {
+    title: `Transfers: ${counts.filter(Boolean).join(', ')}`,
+    summary: lines.join('\n'),
+    hasFailure,
+    fields: [{ name: 'Destination', value: destinations.slice(0, 5).join('\n'), inline: false }],
+  };
+}
+
+export async function dispatchNotifications(
+  config: AppConfig,
+  events: JobNotification[],
+  opts: DispatchOptions = {},
+): Promise<NotificationDispatchResult> {
+  if (events.length === 0) return { sent: [], errors: [] };
+  const { title, summary, hasFailure, fields } = buildMessage(events);
+  const result: NotificationDispatchResult = { sent: [], errors: [] };
+
+  const post = async (
+    channel: string,
+    url: string,
+    secret: string,
+    headers: Record<string, string>,
+    body: string,
+  ) => {
+    try {
+      const { response } = await safeFetch(url, {
+        method: 'POST',
+        headers: { 'User-Agent': 'drive-downloader/1.0', ...headers },
+        body,
+        timeoutMs: 10_000,
+        ...opts,
+      });
+      await response.body?.cancel().catch(() => {});
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      result.sent.push(channel);
+    } catch (err) {
+      const message = (err as Error).message.replaceAll(secret, '[REDACTED]');
+      result.errors.push(`${channel}: ${message}`);
+    }
+  };
+  const json = { 'Content-Type': 'application/json' };
+  const tasks: Array<Promise<void>> = [];
+
+  if (config.discordWebhookUrl) {
+    const embed = {
+      title,
+      description: summary.slice(0, 4000),
+      color: hasFailure ? 0xef4444 : 0x22c55e,
+      fields,
+      timestamp: new Date().toISOString(),
+    };
+    const url = config.discordWebhookUrl;
+    const body = JSON.stringify({ username: 'Drive Downloader', embeds: [embed] });
+    tasks.push(post('discord', url, url, json, body));
+  }
   if (config.ntfyUrl) {
-    const ntfyUrl = config.ntfyUrl;
-    tasks.push(
-      (async () => {
-        try {
-          const { response } = await safeFetch(ntfyUrl, {
-            method: 'POST',
-            headers: {
-              Title: title,
-              Priority: isCompleted ? 'default' : 'high',
-              Tags: isCompleted ? 'white_check_mark' : 'warning',
-              'User-Agent': 'drive-downloader/1.0',
-            },
-            body: summary,
-            timeoutMs: 10_000,
-            fetchFn: opts?.fetchFn,
-            lookupFn: opts?.lookupFn,
-          });
-          await response.body?.cancel().catch(() => {});
-          return response.ok
-            ? { channel: 'ntfy', ok: true }
-            : { channel: 'ntfy', ok: false, error: `ntfy returned HTTP ${response.status}` };
-        } catch (err) {
-          return { channel: 'ntfy', ok: false, error: `ntfy error: ${(err as Error).message}` };
-        }
-      })(),
-    );
+    const headers = {
+      Title: title,
+      Priority: hasFailure ? 'high' : 'default',
+      Tags: hasFailure ? 'warning' : 'white_check_mark',
+    };
+    tasks.push(post('ntfy', config.ntfyUrl, config.ntfyUrl, headers, summary));
   }
-
   if (config.telegramBotToken && config.telegramChatId) {
-    const botToken = config.telegramBotToken;
-    const chatId = config.telegramChatId;
-    const tgUrl = `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`;
-    tasks.push(
-      (async () => {
-        try {
-          const { response } = await safeFetch(tgUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'User-Agent': 'drive-downloader/1.0',
-            },
-            body: JSON.stringify({
-              chat_id: chatId,
-              text: `${title}\n${summary}`,
-            }),
-            timeoutMs: 10_000,
-            fetchFn: opts?.fetchFn,
-            lookupFn: opts?.lookupFn,
-          });
-          await response.body?.cancel().catch(() => {});
-          return response.ok
-            ? { channel: 'telegram', ok: true }
-            : { channel: 'telegram', ok: false, error: `Telegram returned HTTP ${response.status}` };
-        } catch (err) {
-          const rawMsg = (err as Error).message.replaceAll(botToken, '[REDACTED]');
-          return { channel: 'telegram', ok: false, error: `Telegram error: ${rawMsg}` };
-        }
-      })(),
+    const token = config.telegramBotToken;
+    const url = `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`;
+    const text = `${title}\n${summary}`.slice(0, 4000);
+    const body = JSON.stringify({ chat_id: config.telegramChatId, text });
+    tasks.push(post('telegram', url, token, json, body));
+  }
+
+  await Promise.all(tasks);
+  return result;
+}
+
+/** Groups transfers that end close together, so a folder of 50 files is one message, not 50. */
+export class NotificationBatcher {
+  private pending: JobNotification[] = [];
+  private timer: NodeJS.Timeout | undefined;
+  private oldestAt = 0;
+
+  constructor(
+    private readonly send: (events: JobNotification[]) => Promise<NotificationDispatchResult>,
+    private readonly quietMs = QUIET_MS,
+    private readonly maxWaitMs = MAX_WAIT_MS,
+  ) {}
+
+  add(event: JobNotification): void {
+    if (this.pending.length === 0) this.oldestAt = Date.now();
+    this.pending.push(event);
+    clearTimeout(this.timer);
+    const remaining = this.oldestAt + this.maxWaitMs - Date.now();
+    this.timer = setTimeout(
+      () => void this.flush(),
+      Math.max(0, Math.min(this.quietMs, remaining)),
     );
   }
 
-  const results = await Promise.all(tasks);
-  const sent = results.filter((r) => r.ok).map((r) => r.channel);
-  const errors = results.filter((r) => !r.ok && r.error).map((r) => r.error!);
-  return { sent, errors };
+  async flush(): Promise<void> {
+    clearTimeout(this.timer);
+    const events = this.pending;
+    this.pending = [];
+    if (events.length === 0) return;
+    const { errors } = await this.send(events);
+    for (const error of errors) console.error(`Could not send the alert to ${error}`);
+  }
 }
