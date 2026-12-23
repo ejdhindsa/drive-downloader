@@ -4,6 +4,7 @@
     ConflictPolicy,
     CustomHeader,
     InspectResponse,
+    JobSource,
     TransferMode,
     YtDlpFormat,
   } from '../api/types';
@@ -301,7 +302,9 @@
     }
   }
 
-  async function handleQueueSelected(selected: Array<{ url: string; customFilename?: string }>) {
+  async function handleQueueSelected(
+    selected: Array<{ url: string; customFilename?: string; source?: JobSource }>,
+  ) {
     if (selected.length === 0) return;
     if (!topFolder) {
       toasts.push('danger', 'Select or create a destination Drive folder inside Media/.');
@@ -315,7 +318,9 @@
           .filter((h) => h.name || h.value);
 
     const customFilenames: Record<string, string> = {};
+    const sources: Record<string, JobSource> = {};
     for (const item of selected) {
+      if (item.source) sources[item.url] = item.source;
       if (item.customFilename) {
         customFilenames[item.url] = item.customFilename;
       }
@@ -326,6 +331,7 @@
       const jobs = await enqueueJobs({
         urls: selected.map((s) => s.url),
         customFilenames: Object.keys(customFilenames).length > 0 ? customFilenames : undefined,
+        sources,
         folder: topFolder,
         existingSubfolder: nestedSubfolder,
         newSubfolder: newSubfolder.trim(),

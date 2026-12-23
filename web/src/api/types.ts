@@ -28,6 +28,11 @@ export interface JobProgress {
   etaSeconds: number | null;
 }
 
+export interface JobSource {
+  url: string;
+  name?: string;
+}
+
 export interface Job {
   id: string;
   url: string;
@@ -119,6 +124,7 @@ export interface CreateJobsPayload {
   newSubfolder?: string;
   customFilename?: string;
   customFilenames?: Record<string, string>;
+  sources?: Record<string, JobSource>;
   mode: TransferMode;
   conflictPolicy?: ConflictPolicy;
   ytDlpFormat?: YtDlpFormat;
