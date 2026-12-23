@@ -10,7 +10,7 @@ import type {
   YtDlpOptions,
 } from '../types';
 import { attachAbortKill } from '../utils/process';
-import { resolveBinary } from './extractor';
+import { getYtDlpBinary } from './ytdlp-binary';
 import { withYtDlpCookies } from './ytdlp-cookies';
 
 export const VALID_YTDLP_FORMATS: readonly YtDlpFormat[] = [
@@ -63,20 +63,8 @@ export function sanitizeYtDlpOptions(raw: YtDlpOptions | undefined): YtDlpOption
   return Object.keys(options).length > 0 ? options : undefined;
 }
 
-export async function detectYtDlpBinary(
-  pathEnv = process.env.PATH || '',
-): Promise<string | null> {
-  try {
-    return await resolveBinary(['yt-dlp'], pathEnv);
-  } catch {
-    return null;
-  }
-}
-
-export async function isYtDlpAvailable(
-  pathEnv = process.env.PATH || '',
-): Promise<boolean> {
-  return (await detectYtDlpBinary(pathEnv)) !== null;
+export async function detectYtDlpBinary(): Promise<string | null> {
+  return (await getYtDlpBinary())?.path ?? null;
 }
 
 function stripWww(hostname: string): string {

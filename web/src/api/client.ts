@@ -185,3 +185,7 @@ export function uploadYtDlpCookies(cookies: string): Promise<{ cookies: boolean 
 export function removeYtDlpCookies(): Promise<{ cookies: boolean }> {
   return requestJson('/api/ytdlp/cookies', { method: 'DELETE' });
 }
+
+export function updateYtDlp(): Promise<YtDlpStatus> {
+  return requestJson<YtDlpStatus>('/api/ytdlp/update', { method: 'POST' });
+}

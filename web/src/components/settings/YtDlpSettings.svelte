@@ -1,10 +1,16 @@
 <script lang="ts">
-  import { fetchYtDlpStatus, removeYtDlpCookies, uploadYtDlpCookies } from '../../api/client';
+  import {
+    fetchYtDlpStatus,
+    removeYtDlpCookies,
+    updateYtDlp,
+    uploadYtDlpCookies,
+  } from '../../api/client';
   import type { YtDlpStatus } from '../../api/types';
   import { toasts } from '../../stores/toasts.svelte';
 
   let status = $state<YtDlpStatus | null>(null);
   let busy = $state(false);
+  let updating = $state(false);
   let fileInput = $state<HTMLInputElement | null>(null);
 
   $effect(() => {
@@ -36,6 +42,20 @@
     input.value = '';
   }
 
+  function handleUpdate() {
+    updating = true;
+    void run(async () => {
+      const before = status?.version;
+      status = await updateYtDlp();
+      toasts.push(
+        'success',
+        status.version === before
+          ? `yt-dlp ${status.version} is already the latest.`
+          : `Updated yt-dlp to ${status.version}.`,
+      );
+    }).finally(() => (updating = false));
+  }
+
   function handleRemove() {
     void run(async () => {
       const result = await removeYtDlpCookies();
@@ -46,6 +66,23 @@
 
 <section class="settings-section">
   <h3>yt-dlp</h3>
+  <div class="settings-row">
+    <div>
+      <strong>Version</strong>
+      <p>
+        {#if status?.available}
+          <span class="mono">{status.version}</span>, {status.source === 'updated'
+            ? 'installed by an update'
+            : 'built into the image'}. Update when a site stops working.
+        {:else if status}
+          Not installed on this server.
+        {/if}
+      </p>
+    </div>
+    <button type="button" class="secondary" disabled={busy} onclick={handleUpdate}>
+      {updating ? 'Updating...' : 'Update'}
+    </button>
+  </div>
   <div class="settings-row">
     <div>
       <strong>Browser cookies</strong>
