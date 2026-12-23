@@ -31,12 +31,22 @@ export function formatDuration(startedAt?: string, finishedAt?: string): string 
   return formatEta(elapsedMs / 1000);
 }
 
-export function formatStartTime(iso: string): string {
-  const start = new Date(iso);
-  const sameDay = start.toDateString() === new Date().toDateString();
-  return `starts ${start.toLocaleString([], {
+/** The day only when it is not today. */
+export function formatDayTime(iso: string): string {
+  const time = new Date(iso);
+  const sameDay = time.toDateString() === new Date().toDateString();
+  return time.toLocaleString([], {
     ...(sameDay ? {} : { weekday: 'short', day: 'numeric', month: 'short' }),
     hour: '2-digit',
     minute: '2-digit',
-  })}`;
+  });
+}
+
+/** Rounded, for estimates: "25 min" or "3 h 10 min". */
+export function formatRoughDuration(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  if (minutes < 60) return `${minutes} min`;
+  const rest = Math.round((minutes % 60) / 10) * 10;
+  const hours = Math.floor(minutes / 60) + (rest === 60 ? 1 : 0);
+  return rest % 60 === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 }

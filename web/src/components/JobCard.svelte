@@ -8,13 +8,15 @@
     resumeJob,
     retryJob,
   } from '../api/client';
-  import type { Job } from '../api/types';
+  import type { Job, RetryFix } from '../api/types';
   import { prefs } from '../stores/prefs.svelte';
   import { toasts } from '../stores/toasts.svelte';
-  import { formatBytes, formatDuration, formatEta, formatSpeed, formatStartTime } from '../utils/format';
+  import { formatBytes, formatDayTime, formatDuration, formatEta, formatSpeed } from '../utils/format';
   import { openInBrowser } from '../utils/openInBrowser';
   import { voiceLogLine } from '../utils/logVoices';
   import { type SwipeActions, swipe } from '../utils/swipe';
+
+  import FixPanel from './FixPanel.svelte';
 
   interface Props {
     job: Job;
@@ -35,15 +37,16 @@
       job.status === 'uploading',
   );
 
+  let isFromDevice = $derived(job.origin === 'upload');
   let canPause = $derived(
     job.status === 'queued' || (job.status === 'downloading' && job.mode === 'staged'),
   );
   let isPaused = $derived(job.status === 'paused');
   let canPrioritize = $derived(job.status === 'queued');
   let isRetryable = $derived(job.status === 'failed' || job.status === 'cancelled');
-  const BROWSER_CAN_HELP = new Set(['human-check', 'refused']);
+  const BROWSER_CAN_HELP = new Set(['human-check', 'refused', 'web-page']);
   let canOpenInBrowser = $derived(
-    job.status === 'failed' && BROWSER_CAN_HELP.has(job.errorInfo?.code ?? ''),
+    job.status === 'failed' && !isFromDevice && BROWSER_CAN_HELP.has(job.errorInfo?.code ?? ''),
   );
   let title = $derived(job.resolvedFilename || job.url);
   let duration = $derived(formatDuration(job.startedAt, job.finishedAt));
@@ -62,7 +65,7 @@
       job.status === 'failed' || job.status === 'cancelled' || job.status === 'paused';
     const currentStep = stopped ? (job.stoppedAt ?? 'queued') : job.status;
     const showResolve =
-      currentStep === 'resolving' || Boolean(job.resolverName && job.resolverName !== 'Direct');
+      currentStep === 'resolving' || Boolean(!isFromDevice && job.resolverName && job.resolverName !== 'Direct');
     const resolveStep = showResolve ? [{ id: 'resolving', label: 'Resolve' }] : [];
     const list =
       job.mode === 'direct'
@@ -75,7 +78,7 @@
         : [
             { id: 'queued', label: 'Queue' },
             ...resolveStep,
-            { id: 'downloading', label: 'Download' },
+            ...(isFromDevice ? [] : [{ id: 'downloading', label: 'Download' }]),
             ...(job.autoExtract ? [{ id: 'extracting', label: 'Extract' }] : []),
             { id: 'uploading', label: 'Upload' },
             { id: 'completed', label: 'Done' },
@@ -122,7 +125,10 @@
     return 'plain';
   }
 
-  async function runAction(action: 'cancel' | 'pause' | 'resume' | 'prioritize' | 'retry' | 'delete') {
+  async function runAction(
+    action: 'cancel' | 'pause' | 'resume' | 'prioritize' | 'retry' | 'delete',
+    fix?: RetryFix,
+  ) {
     busyAction = action;
     try {
       if (action === 'cancel') {
@@ -135,7 +141,7 @@
         await prioritizeJob(job.id);
         toasts.push('info', 'Moved to front of queue.');
       } else if (action === 'retry') {
-        await retryJob(job.id);
+        await retryJob(job.id, fix);
       } else {
         const { id } = job;
         await deleteJob(id);
@@ -216,7 +222,7 @@
 
       <div class="title-text">
         <div class="job-title">{title}</div>
-        <div class="job-url mono">{job.url}</div>
+        <div class="job-url mono">{isFromDevice ? 'Sent from your device' : job.url}</div>
       </div>
     </div>
 
@@ -230,7 +236,9 @@
       {#if job.partUrls && job.partUrls.length > 1}
         <span class="badge parts-badge">{job.partUrls.length} parts</span>
       {/if}
-      <span class="badge mode-badge">{job.mode === 'direct' ? 'Direct' : 'Staged 16x'}</span>
+      {#if !isFromDevice}
+        <span class="badge mode-badge">{job.mode === 'direct' ? 'Direct' : 'Staged 16x'}</span>
+      {/if}
       <span class="badge status-badge badge-{job.status}">{job.status}</span>
     </div>
   </div>
@@ -271,12 +279,24 @@
       {:else}
         {job.phaseLabel}
         {#if job.status === 'queued' && job.notBefore}
-          • {formatStartTime(job.notBefore)}
+          • starts {formatDayTime(job.notBefore)}
+        {/if}
+        {#if job.status === 'queued' && job.linkCheck?.sizeBytes}
+          • {formatBytes(job.linkCheck.sizeBytes)}{(job.linkCheck.files ?? 1) > 1
+            ? ` in ${job.linkCheck.files} files`
+            : ''}
         {/if}
       {/if}
     </span>
     <span class="stats-time mono">{createdLabel}</span>
   </div>
+
+  {#if job.status === 'queued' && job.linkCheck?.problem}
+    <div class="job-warning">
+      <strong>{job.linkCheck.problem.title}</strong>
+      <span>Checked early, so you can replace the link now. It is still tried when its turn comes.</span>
+    </div>
+  {/if}
 
   {#if job.error}
     <div class="job-error">
@@ -291,6 +311,10 @@
         {job.error}
       {/if}
     </div>
+  {/if}
+
+  {#if job.status === 'failed'}
+    <FixPanel {job} disabled={busyAction !== null} onFix={(fix) => void runAction('retry', fix)} />
   {/if}
 
   <div class="card-footer">
@@ -387,14 +411,15 @@
     </button>
   </div>
 
-  <div class="logs-drawer" class:open={logsOpen}>
+  <div class="logs-drawer" class:open={logsOpen} inert={!logsOpen}>
     <div class="logs-inner">
       <div class="logs-box">
         <div class="logs-bar">
           <span class="mono">Output</span>
           <button type="button" class="copy-btn" onclick={copyLogs}>Copy</button>
         </div>
-        <pre class="logs-pre mono" bind:this={logPre}>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users need it to scroll) -->
+        <pre class="logs-pre mono" tabindex="0" bind:this={logPre}>
 {#each job.logs as line, i (i)}<span class="log-line tone-{logTone(line)}">{voiceLogLine(line, prefs.logVoice)}</span>{'\n'}{/each}</pre>
       </div>
     </div>
@@ -760,6 +785,17 @@
 
   .stats-primary {
     color: var(--uw-fg-default);
+  }
+
+  .job-warning {
+    display: grid;
+    gap: var(--uw-space-1);
+    padding: var(--uw-space-2) var(--uw-space-3);
+    color: var(--uw-warning-fg);
+    background: var(--uw-warning-bg);
+    border: 1px solid var(--uw-warning-border);
+    border-radius: var(--uw-radius-md);
+    font-size: var(--uw-font-size-xs);
   }
 
   .job-error {
