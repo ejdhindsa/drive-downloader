@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { FileCategory, InspectResponse, JobSource, ResolvedTarget } from '../api/types';
   import { formatBytes } from '../utils/format';
+  import Modal from './Modal.svelte';
 
   interface PickedItem {
     url: string;
@@ -50,17 +51,6 @@
     search = '';
     selectedHoster = 'all';
     selectedCategory = 'all';
-  });
-
-  $effect(() => {
-    if (!open) return;
-    const onKeydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !submitting) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeydown);
-    return () => window.removeEventListener('keydown', onKeydown);
   });
 
   let items = $derived(inspectResult?.items ?? []);
@@ -169,219 +159,163 @@
   }
 </script>
 
-{#if open && inspectResult}
-  <div
-    class="modal-backdrop"
-    onclick={(e) => {
-      if (e.target === e.currentTarget && !submitting) {
-        onClose();
-      }
-    }}
-  >
-    <div class="modal-card">
-      <div class="modal-head">
-        <div class="head-title">
-          <h3>Inspect &amp; Pick</h3>
-          <span class="head-sub mono">
-            {selectedStats.count}/{items.length} selected
-            {#if selectedStats.knownBytes > 0}
-              · {formatBytes(selectedStats.knownBytes)}
-            {/if}
-          </span>
-          {#if selectedStats.knownBytes > 0}
-            <span class="disk-pill" class:danger={!selectedStats.fitsOnDisk}>
-              {selectedStats.fitsOnDisk
-                ? `Fits (${formatBytes(inspectResult.diskFreeBytes)} free)`
-                : `Tight disk (${formatBytes(inspectResult.diskFreeBytes)} free)`}
-            </span>
-          {/if}
-        </div>
-        <button type="button" class="close-btn" disabled={submitting} onclick={onClose}>
-          Close
-        </button>
-      </div>
-
-      <div class="filter-bar">
-        <input
-          type="search"
-          class="search-input"
-          bind:value={search}
-          placeholder="Filter by filename, URL, or hoster..."
-        />
-
-        <div class="bulk-actions">
-          <button type="button" class="mini-btn" onclick={() => selectVisible(true)}>
-            Select All
-          </button>
-          <button type="button" class="mini-btn" onclick={() => selectVisible(false)}>None</button>
-          <button type="button" class="mini-btn" onclick={invertVisible}>Invert</button>
-        </div>
-      </div>
-
-      {#if hosterCounts.length > 1 || categoryCounts.length > 1}
-        <div class="chip-groups">
-          {#if hosterCounts.length > 1}
-            <div class="chip-row">
-              <span class="chip-label">Hoster</span>
-              <button
-                type="button"
-                class="filter-chip"
-                class:active={selectedHoster === 'all'}
-                onclick={() => (selectedHoster = 'all')}
-              >
-                All ({items.length})
-              </button>
-              {#each hosterCounts as [hoster, count] (hoster)}
-                <button
-                  type="button"
-                  class="filter-chip"
-                  class:active={selectedHoster === hoster}
-                  onclick={() => (selectedHoster = hoster)}
-                >
-                  {hoster} ({count})
-                </button>
-              {/each}
-            </div>
-          {/if}
-
-          {#if categoryCounts.length > 1}
-            <div class="chip-row">
-              <span class="chip-label">Type</span>
-              <button
-                type="button"
-                class="filter-chip"
-                class:active={selectedCategory === 'all'}
-                onclick={() => (selectedCategory = 'all')}
-              >
-                All
-              </button>
-              {#each categoryCounts as entry (entry.cat)}
-                <button
-                  type="button"
-                  class="filter-chip"
-                  class:active={selectedCategory === entry.cat}
-                  onclick={() => (selectedCategory = entry.cat)}
-                >
-                  {CATEGORY_LABELS[entry.cat]} ({entry.count})
-                </button>
-              {/each}
-            </div>
-          {/if}
-        </div>
-      {/if}
-
-      <div class="items-scroll">
-        {#if visibleEntries.length === 0}
-          <p class="empty-msg">No links match the current filters.</p>
-        {:else}
-          <ul class="picker-list">
-            {#each visibleEntries as { item, idx } (`${item.downloadUrl}-${idx}`)}
-              <li class="picker-row" class:checked={Boolean(selectedMap[idx])}>
-                <label class="check-wrap">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(selectedMap[idx])}
-                    onchange={() => toggleItem(idx)}
-                  />
-                </label>
-
-                <div class="row-main">
-                  <input
-                    type="text"
-                    class="name-input"
-                    value={editedNames[idx] ?? ''}
-                    placeholder="Auto-detect filename"
-                    oninput={(e) => updateFilename(idx, (e.currentTarget as HTMLInputElement).value)}
-                  />
-                  <div class="url-sub mono">{item.downloadUrl}</div>
-                  {#if item.note}
-                    <div class="row-note">{item.note}</div>
-                  {/if}
-                </div>
-
-                <div class="row-badges">
-                  <span class="hoster-pill">{item.hoster}</span>
-                  <span class="cat-pill">{CATEGORY_LABELS[item.category ?? 'other']}</span>
-                  {#if item.sizeBytes}
-                    <span class="size-pill mono">{formatBytes(item.sizeBytes)}</span>
-                  {/if}
-                </div>
-              </li>
-            {/each}
-          </ul>
+{#if inspectResult}
+  <Modal {open} title="Inspect & Pick" busy={submitting} width="56rem" {onClose}>
+    {#snippet subtitle()}
+      <span class="head-sub mono">
+        {selectedStats.count}/{items.length} selected
+        {#if selectedStats.knownBytes > 0}
+          · {formatBytes(selectedStats.knownBytes)}
         {/if}
-      </div>
-
-      {#if inspectResult.warnings.length > 0}
-        <div class="warnings-box">
-          {#each inspectResult.warnings as warning, wIdx (`${warning}-${wIdx}`)}
-            <div class="warning-line mono">{warning}</div>
-          {/each}
-        </div>
+      </span>
+      {#if selectedStats.knownBytes > 0}
+        <span class="disk-pill" class:danger={!selectedStats.fitsOnDisk}>
+          {selectedStats.fitsOnDisk
+            ? `Fits (${formatBytes(inspectResult.diskFreeBytes)} free)`
+            : `Tight disk (${formatBytes(inspectResult.diskFreeBytes)} free)`}
+        </span>
       {/if}
+    {/snippet}
 
-      <div class="modal-foot">
-        <button type="button" class="cancel-btn" disabled={submitting} onclick={onClose}>
-          Cancel
+    <div class="filter-bar">
+      <input
+        type="search"
+        class="search-input"
+        aria-label="Filter links"
+        bind:value={search}
+        placeholder="Filter by filename, URL, or hoster..."
+      />
+
+      <div class="bulk-actions">
+        <button type="button" class="mini-btn" onclick={() => selectVisible(true)}>
+          Select All
         </button>
-        <button
-          type="button"
-          class="queue-btn"
-          disabled={selectedStats.count === 0 || submitting}
-          onclick={submitSelected}
-        >
-          {submitting ? 'Queueing...' : `Queue Selected (${selectedStats.count})`}
-        </button>
+        <button type="button" class="mini-btn" onclick={() => selectVisible(false)}>None</button>
+        <button type="button" class="mini-btn" onclick={invertVisible}>Invert</button>
       </div>
     </div>
-  </div>
+
+    {#if hosterCounts.length > 1 || categoryCounts.length > 1}
+      <div class="chip-groups">
+        {#if hosterCounts.length > 1}
+          <div class="chip-row">
+            <span class="chip-label">Hoster</span>
+            <button
+              type="button"
+              class="filter-chip"
+              class:active={selectedHoster === 'all'}
+              onclick={() => (selectedHoster = 'all')}
+            >
+              All ({items.length})
+            </button>
+            {#each hosterCounts as [hoster, count] (hoster)}
+              <button
+                type="button"
+                class="filter-chip"
+                class:active={selectedHoster === hoster}
+                onclick={() => (selectedHoster = hoster)}
+              >
+                {hoster} ({count})
+              </button>
+            {/each}
+          </div>
+        {/if}
+
+        {#if categoryCounts.length > 1}
+          <div class="chip-row">
+            <span class="chip-label">Type</span>
+            <button
+              type="button"
+              class="filter-chip"
+              class:active={selectedCategory === 'all'}
+              onclick={() => (selectedCategory = 'all')}
+            >
+              All
+            </button>
+            {#each categoryCounts as entry (entry.cat)}
+              <button
+                type="button"
+                class="filter-chip"
+                class:active={selectedCategory === entry.cat}
+                onclick={() => (selectedCategory = entry.cat)}
+              >
+                {CATEGORY_LABELS[entry.cat]} ({entry.count})
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
+
+    <div class="items-scroll">
+      {#if visibleEntries.length === 0}
+        <p class="empty-msg">No links match the current filters.</p>
+      {:else}
+        <ul class="picker-list">
+          {#each visibleEntries as { item, idx } (`${item.downloadUrl}-${idx}`)}
+            <li class="picker-row" class:checked={Boolean(selectedMap[idx])}>
+              <label class="check-wrap">
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${editedNames[idx] || item.downloadUrl}`}
+                  checked={Boolean(selectedMap[idx])}
+                  onchange={() => toggleItem(idx)}
+                />
+              </label>
+
+              <div class="row-main">
+                <input
+                  type="text"
+                  class="name-input"
+                  aria-label="Filename"
+                  value={editedNames[idx] ?? ''}
+                  placeholder="Auto-detect filename"
+                  oninput={(e) => updateFilename(idx, (e.currentTarget as HTMLInputElement).value)}
+                />
+                <div class="url-sub mono">{item.downloadUrl}</div>
+                {#if item.note}
+                  <div class="row-note">{item.note}</div>
+                {/if}
+              </div>
+
+              <div class="row-badges">
+                <span class="hoster-pill">{item.hoster}</span>
+                <span class="cat-pill">{CATEGORY_LABELS[item.category ?? 'other']}</span>
+                {#if item.sizeBytes}
+                  <span class="size-pill mono">{formatBytes(item.sizeBytes)}</span>
+                {/if}
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+
+    {#if inspectResult.warnings.length > 0}
+      <div class="warnings-box">
+        {#each inspectResult.warnings as warning, wIdx (`${warning}-${wIdx}`)}
+          <div class="warning-line mono">{warning}</div>
+        {/each}
+      </div>
+    {/if}
+
+    {#snippet footer()}
+      <button type="button" class="cancel-btn" disabled={submitting} onclick={onClose}>
+        Cancel
+      </button>
+      <button
+        type="button"
+        class="queue-btn"
+        disabled={selectedStats.count === 0 || submitting}
+        onclick={submitSelected}
+      >
+        {submitting ? 'Queueing...' : `Queue Selected (${selectedStats.count})`}
+      </button>
+    {/snippet}
+  </Modal>
 {/if}
 
 <style>
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: var(--uw-space-4);
-    background: color-mix(in oklch, var(--uw-bg-canvas) 68%, black 32%);
-    backdrop-filter: blur(4px);
-  }
-
-  .modal-card {
-    width: min(56rem, 100%);
-    max-height: min(88vh, 52rem);
-    display: flex;
-    flex-direction: column;
-    gap: var(--uw-space-3);
-    padding: var(--uw-space-5);
-    background: var(--uw-bg-surface);
-    border: 1px solid var(--uw-border-default);
-    border-radius: var(--uw-radius-xl);
-    box-shadow: var(--uw-shadow-xl, var(--uw-shadow-md));
-  }
-
-  .modal-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--uw-space-3);
-  }
-
-  .head-title {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--uw-space-2);
-  }
-
-  .head-title h3 {
-    font-size: var(--uw-font-size-lg);
-    font-weight: var(--uw-font-weight-bold);
-  }
-
   .head-sub {
     font-size: var(--uw-font-size-xs);
     color: var(--uw-fg-muted);
@@ -403,7 +337,6 @@
     color: var(--uw-danger-fg);
   }
 
-  .close-btn,
   .cancel-btn {
     border: 1px solid var(--uw-border-default);
     background: var(--uw-bg-subtle);
@@ -639,14 +572,6 @@
     word-break: break-word;
   }
 
-  .modal-foot {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: var(--uw-space-2);
-    padding-top: var(--uw-space-1);
-  }
-
   .queue-btn {
     border: 0;
     background: var(--uw-brand-solid);
@@ -664,7 +589,6 @@
   }
 
   .queue-btn:disabled,
-  .close-btn:disabled,
   .cancel-btn:disabled {
     opacity: 0.55;
     cursor: not-allowed;
