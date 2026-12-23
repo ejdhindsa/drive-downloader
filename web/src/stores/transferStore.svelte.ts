@@ -1,11 +1,20 @@
-import { fetchConfig, fetchJobs, fetchStats } from '../api/client';
+import {
+  fetchConfig,
+  fetchJobs,
+  fetchLifetimeStats,
+  fetchQueueState,
+  fetchStats,
+} from '../api/client';
 import type {
   AppConfigResponse,
   ConnectionState,
   Job,
+  LifetimeStats,
+  QueueState,
   SystemStatsResponse,
 } from '../api/types';
 import { playOutcomeSound, throwConfetti } from '../utils/celebrate';
+import { estimateQueue } from '../utils/queueEstimate';
 import { prefs } from './prefs.svelte';
 
 const NOTIFICATION_STORAGE_KEY = 'drive-downloader:browser-notifications';
@@ -38,6 +47,12 @@ class TransferStore {
   config = $state<AppConfigResponse | null>(null);
   stats = $state<SystemStatsResponse | null>(null);
   jobs = $state<Job[]>([]);
+  queueState = $state<QueueState>({
+    hold: null,
+    downloadBytesPerSec: null,
+    uploadBytesPerSec: null,
+  });
+  lifetime = $state<LifetimeStats | null>(null);
   connectionState = $state<ConnectionState>('connecting');
   notificationsEnabled = $state<boolean>(readInitialNotificationsEnabled());
   notificationPermission = $state<'default' | 'granted' | 'denied' | 'unsupported'>(
@@ -63,6 +78,16 @@ class TransferStore {
       (sum, job) => sum + (job.status === 'uploading' ? (job.progress?.speedBytesPerSec ?? 0) : 0),
       0,
     ),
+  );
+
+  estimate = $derived(
+    estimateQueue(this.jobs, {
+      download: Math.max(
+        this.downloadSpeedBytesPerSec,
+        this.queueState.downloadBytesPerSec ?? 0,
+      ),
+      upload: Math.max(this.uploadSpeedBytesPerSec, this.queueState.uploadBytesPerSec ?? 0),
+    }),
   );
 
   hasMediaRefresh = $derived(
@@ -111,6 +136,14 @@ class TransferStore {
       this.stats = await fetchStats();
     } catch {
       // Keep last known stats snapshot during transient network blips.
+    }
+  }
+
+  async refreshLifetime() {
+    try {
+      this.lifetime = await fetchLifetimeStats();
+    } catch {
+      // Only used for the fox's outfit and the stats window, which asks again itself.
     }
   }
 
@@ -232,6 +265,7 @@ class TransferStore {
     if (job.status === 'completed') {
       void this.refreshConfig();
       void this.refreshStats();
+      void this.refreshLifetime();
     }
   }
 
@@ -240,6 +274,7 @@ class TransferStore {
     this.pollTimer = setInterval(async () => {
       try {
         this.setSnapshot(await fetchJobs());
+        this.queueState = await fetchQueueState();
       } catch {
         // Retry on next interval until SSE recovers.
       }
@@ -255,6 +290,7 @@ class TransferStore {
   start(): () => void {
     void this.refreshConfig();
     void this.refreshStats();
+    void this.refreshLifetime();
     this.configTimer = setInterval(() => void this.refreshConfig(), 30_000);
     this.rescheduleStatsTimer();
 
@@ -298,6 +334,10 @@ class TransferStore {
 
     es.addEventListener('job', (event) => {
       this.upsertJob(JSON.parse((event as MessageEvent<string>).data) as Job);
+    });
+
+    es.addEventListener('queue', (event) => {
+      this.queueState = JSON.parse((event as MessageEvent<string>).data) as QueueState;
     });
 
     es.onerror = () => {
