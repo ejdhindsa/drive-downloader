@@ -9,8 +9,10 @@
     retryJob,
   } from '../api/client';
   import type { Job } from '../api/types';
+  import { prefs } from '../stores/prefs.svelte';
   import { toasts } from '../stores/toasts.svelte';
   import { formatBytes, formatDuration, formatEta, formatSpeed, formatStartTime } from '../utils/format';
+  import { voiceLogLine } from '../utils/logVoices';
   import { type SwipeActions, swipe } from '../utils/swipe';
 
   interface Props {
@@ -374,7 +376,7 @@
           <button type="button" class="copy-btn" onclick={copyLogs}>Copy</button>
         </div>
         <pre class="logs-pre mono" bind:this={logPre}>
-{#each job.logs as line, i (i)}<span class="log-line tone-{logTone(line)}">{line}</span>{'\n'}{/each}</pre>
+{#each job.logs as line, i (i)}<span class="log-line tone-{logTone(line)}">{voiceLogLine(line, prefs.logVoice)}</span>{'\n'}{/each}</pre>
       </div>
     </div>
   </div>

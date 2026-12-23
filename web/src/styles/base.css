@@ -96,6 +96,22 @@ button.secondary:disabled {
   font-size: var(--uw-font-size-xs);
 }
 
+.settings-row small {
+  display: block;
+  color: var(--uw-fg-muted);
+  font-size: var(--uw-font-size-xs);
+}
+
+.settings-row select {
+  padding: var(--uw-space-2) var(--uw-space-3);
+  background: var(--uw-bg-subtle);
+  color: var(--uw-fg-default);
+  border: 1px solid var(--uw-border-default);
+  border-radius: var(--uw-radius-md);
+  font-family: var(--uw-font-sans);
+  font-size: var(--uw-font-size-xs);
+}
+
 .settings-actions {
   display: flex;
   flex-wrap: wrap;
