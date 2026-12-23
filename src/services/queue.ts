@@ -65,6 +65,7 @@ import {
   verifyWritableDirectory,
 } from './store';
 import { createTmdbLookup } from './tmdb';
+import { type UploadTuning, planUpload, readAvailableMemory } from './upload-memory';
 import { runYtDlpDownload, sanitizeYtDlpFormat, sanitizeYtDlpOptions } from './ytdlp';
 
 function parseSizeToBytes(rawValue: string, unit: string): number {
@@ -1248,6 +1249,7 @@ export class JobQueueManager extends EventEmitter {
         conflictPolicy: job.conflictPolicy,
         headers: headersForTarget(resolved.requestedUrl, target, executionHeaders),
         proxyUrl: this.config.downloadProxy,
+        tuning: await this.tuneUpload(1),
       },
       {
         signal,
@@ -1479,6 +1481,10 @@ export class JobQueueManager extends EventEmitter {
     await this.uploadStagedFiles(job, uploadSourceDir, signal);
   }
 
+  private async tuneUpload(files: number): Promise<UploadTuning> {
+    return planUpload(await readAvailableMemory(), { files, maxUploads: this.maxUploads });
+  }
+
   /** The upload has already succeeded here, so a database error must not change the outcome. */
   private recordInHistory(job: Job): void {
     try {
@@ -1548,8 +1554,13 @@ export class JobQueueManager extends EventEmitter {
         this.appendLog(job, line),
       );
     }
-    job.uploadedPath ??= describeUpload(await listRemainingFiles(uploadSourceDir), job);
-    this.appendLog(job, `Running rclone move -> ${job.destinationRemote}`);
+    const files = await listRemainingFiles(uploadSourceDir);
+    job.uploadedPath ??= describeUpload(files, job);
+    const tuning = await this.tuneUpload(files.length);
+    this.appendLog(
+      job,
+      `Running rclone move -> ${job.destinationRemote} (${tuning.chunkMib} MB chunks)`,
+    );
     this.emitJob(job, true);
     const startedAt = Date.now();
 
@@ -1559,6 +1570,7 @@ export class JobQueueManager extends EventEmitter {
         localDir: uploadSourceDir,
         destRemoteDir: job.destinationRemote,
         conflictPolicy: job.conflictPolicy,
+        tuning,
       },
       {
         signal,
