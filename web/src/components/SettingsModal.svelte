@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { type LogVoice, prefs, setPref } from '../stores/prefs.svelte';
+  import { type FoxOutfit, type LogVoice, prefs, setPref } from '../stores/prefs.svelte';
+  import { transferStore } from '../stores/transferStore.svelte';
   import { playOutcomeSound, throwConfetti } from '../utils/celebrate';
+  import { OUTFITS } from '../utils/foxOutfits';
   import { LOG_VOICES } from '../utils/logVoices';
   import Modal from './Modal.svelte';
   import ThemePicker from './ThemePicker.svelte';
@@ -26,6 +28,28 @@
       checked={prefs.fox}
       onChange={(on) => setPref('fox', on)}
     />
+    {#if prefs.fox}
+      <label class="settings-row">
+        <span>
+          <strong>Fox outfit</strong>
+          <small>Earned with your transfers. The best one is worn automatically.</small>
+        </span>
+        <select
+          value={prefs.outfit}
+          onchange={(event) => setPref('outfit', event.currentTarget.value as FoxOutfit)}
+        >
+          <option value="auto">Best earned</option>
+          <option value="none">None</option>
+          {#each OUTFITS as outfit (outfit.id)}
+            {@const earned =
+              transferStore.lifetime !== null && outfit.isEarned(transferStore.lifetime, new Date())}
+            <option value={outfit.id} disabled={!earned}>
+              {outfit.label}{earned ? '' : ` (${outfit.goal})`}
+            </option>
+          {/each}
+        </select>
+      </label>
+    {/if}
     <ToggleRow
       label="Sounds"
       hint="A chime when a transfer finishes, a low note when one fails"
