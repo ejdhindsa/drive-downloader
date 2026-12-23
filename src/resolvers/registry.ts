@@ -39,6 +39,14 @@ export class ResolverRegistry {
     return directResolver;
   }
 
+  isHosterUrl(rawUrl: string): boolean {
+    try {
+      return this.pickResolver(new URL(rawUrl)) !== directResolver;
+    } catch {
+      return false;
+    }
+  }
+
   async resolveUrl(rawUrl: string, ctx: ResolverContext): Promise<ResolveUrlResult> {
     const parsed = await validatePublicUrl(rawUrl, ctx.lookupFn);
     const resolver = this.pickResolver(parsed);

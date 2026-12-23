@@ -11,6 +11,7 @@ import type {
   DiskStatus,
   Job,
   JobProgress,
+  JobSource,
   ResolvedTarget,
 } from '../types';
 import { attachAbortKill } from '../utils/process';
@@ -27,6 +28,7 @@ import {
   validatePublicUrl,
 } from '../utils/security';
 import { createResolverRegistry, type ResolverRegistry } from '../resolvers/registry';
+import type { ResolverContext } from '../resolvers/types';
 import {
   extractArchive,
   groupMultipartUrls,
@@ -299,6 +301,19 @@ export class JobQueueManager extends EventEmitter {
       }
     }
 
+    const sources = new Map<string, JobSource>();
+    for (const [rawKey, source] of Object.entries(req.sources ?? {})) {
+      if (typeof source?.url !== 'string' || !urls.includes(rawKey)) continue;
+      const [key, parsedSource] = await Promise.all([
+        validatePublicUrl(rawKey),
+        validatePublicUrl(source.url),
+      ]);
+      sources.set(key.toString(), {
+        url: parsedSource.toString(),
+        name: typeof source.name === 'string' ? source.name : undefined,
+      });
+    }
+
     const rawHeaders = sanitizeHeaders(req.headers);
     const redactedHeaders = redactHeaders(rawHeaders);
     const archivePassword = sanitizeArchivePassword(req.archivePassword);
@@ -344,11 +359,13 @@ export class JobQueueManager extends EventEmitter {
       if (archivePassword && autoExtract) {
         this.livePasswords.set(id, archivePassword);
       }
+      const jobSources = entry.urls.flatMap((u) => (sources.has(u) ? [[u, sources.get(u)!]] : []));
       const modeDesc = partUrls ? `${mode} mode, ${partUrls.length}-part archive` : `${mode} mode`;
       return {
         id,
         url,
         partUrls,
+        sources: jobSources.length > 0 ? Object.fromEntries(jobSources) : undefined,
         folder,
         subfolder,
         destinationRemote,
@@ -790,21 +807,49 @@ export class JobQueueManager extends EventEmitter {
     }
   }
 
-  private async executeDirectStream(job: Job, signal: AbortSignal): Promise<void> {
-    job.status = 'resolving';
-    job.phaseLabel = 'Resolving link...';
-    this.emitJob(job, true);
-
-    const executionHeaders = this.getExecutionHeaders(job);
-    const resolved = await this.resolverRegistry.resolveUrl(job.url, {
-      headers: executionHeaders,
+  private async resolveJobUrl(
+    job: Job,
+    url: string,
+    signal: AbortSignal,
+  ): Promise<{ requestedUrl: string; items: ResolvedTarget[] }> {
+    const ctx: ResolverContext = {
+      headers: this.getExecutionHeaders(job),
       signal,
       proxyUrl: this.config.downloadProxy,
       onLog: (line) => {
         this.appendLog(job, line);
         this.emitJob(job);
       },
-    });
+    };
+
+    const source = job.sources?.[url];
+    if (
+      source &&
+      this.resolverRegistry.isHosterUrl(source.url) &&
+      !this.resolverRegistry.isHosterUrl(url)
+    ) {
+      const { items } = await this.resolverRegistry.resolveUrl(source.url, ctx);
+      const match =
+        items.find((item) => item.downloadUrl === url) ??
+        items.find((item) => source.name && item.filename === source.name) ??
+        (items.length === 1 ? items[0] : undefined);
+      if (!match) {
+        throw new Error(`"${source.name ?? url}" is no longer available at ${source.url}`);
+      }
+      return { requestedUrl: source.url, items: [match] };
+    }
+
+    const { items } = await this.resolverRegistry.resolveUrl(url, ctx);
+    return { requestedUrl: url, items };
+  }
+
+  private async executeDirectStream(job: Job, signal: AbortSignal): Promise<void> {
+    job.status = 'resolving';
+    job.phaseLabel = 'Resolving link...';
+    this.emitJob(job, true);
+
+    const executionHeaders = this.getExecutionHeaders(job);
+    const resolved = await this.resolveJobUrl(job, job.url, signal);
     const target = resolved.items[0];
     if (resolved.items.length > 1) {
       this.appendLog(
@@ -835,7 +880,7 @@ export class JobQueueManager extends EventEmitter {
         destRemoteDir: job.destinationRemote,
         customFilename: job.customFilename || target.filename,
         conflictPolicy: job.conflictPolicy,
-        headers: headersForTarget(job.url, target, executionHeaders),
+        headers: headersForTarget(resolved.requestedUrl, target, executionHeaders),
         proxyUrl: this.config.downloadProxy,
       },
       {
@@ -897,15 +942,7 @@ export class JobQueueManager extends EventEmitter {
         : 'Resolving link...';
       this.emitJob(job, true);
 
-      const resolved = await this.resolverRegistry.resolveUrl(urlsToDownload[i], {
-        headers: executionHeaders,
-        signal,
-        proxyUrl: this.config.downloadProxy,
-        onLog: (line) => {
-          this.appendLog(job, line);
-          this.emitJob(job);
-        },
-      });
+      const resolved = await this.resolveJobUrl(job, urlsToDownload[i], signal);
       const target = resolved.items[0];
       if (resolved.items.length > 1) {
         this.appendLog(
@@ -918,7 +955,7 @@ export class JobQueueManager extends EventEmitter {
         job.resolvedFilename = target.filename;
       }
 
-      const partHeaders = headersForTarget(urlsToDownload[i], target, executionHeaders);
+      const partHeaders = headersForTarget(resolved.requestedUrl, target, executionHeaders);
       const partFilename = isMultiPart ? target.filename : job.customFilename || target.filename;
 
       if (target.engine === 'yt-dlp') {

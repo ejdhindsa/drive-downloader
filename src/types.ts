@@ -28,10 +28,17 @@ export interface JobProgress {
   etaSeconds: number | null;
 }
 
+/** Where a picked file came from, so its hoster session can be renewed when the job runs. */
+export interface JobSource {
+  url: string;
+  name?: string;
+}
+
 export interface Job {
   id: string;
   url: string;
   partUrls?: string[];
+  sources?: Record<string, JobSource>;
   folder: string;
   subfolder: string;
   destinationRemote: string;
@@ -62,6 +69,7 @@ export interface CreateJobsRequest {
   newSubfolder?: string;
   customFilename?: string;
   customFilenames?: Record<string, string>;
+  sources?: Record<string, JobSource>;
   mode: TransferMode;
   conflictPolicy?: ConflictPolicy;
   ytDlpFormat?: YtDlpFormat;

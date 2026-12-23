@@ -1,15 +1,19 @@
 <script lang="ts">
-  import type { FileCategory, InspectResponse, ResolvedTarget } from '../api/types';
+  import type { FileCategory, InspectResponse, JobSource, ResolvedTarget } from '../api/types';
   import { formatBytes } from '../utils/format';
+
+  interface PickedItem {
+    url: string;
+    customFilename?: string;
+    source?: JobSource;
+  }
 
   interface Props {
     open: boolean;
     inspectResult: InspectResponse | null;
     submitting?: boolean;
     onClose: () => void;
-    onQueueSelected: (
-      selected: Array<{ url: string; customFilename?: string }>,
-    ) => Promise<void> | void;
+    onQueueSelected: (selected: PickedItem[]) => Promise<void> | void;
   }
 
   let { open, inspectResult, submitting = false, onClose, onQueueSelected }: Props = $props();
@@ -148,7 +152,7 @@
 
   async function submitSelected() {
     if (selectedStats.count === 0 || submitting) return;
-    const payload: Array<{ url: string; customFilename?: string }> = [];
+    const payload: PickedItem[] = [];
     for (let idx = 0; idx < items.length; idx += 1) {
       if (!selectedMap[idx]) continue;
       const item = items[idx];
@@ -158,6 +162,7 @@
       payload.push({
         url: item.downloadUrl,
         customFilename,
+        source: item.sourceUrl ? { url: item.sourceUrl, name: item.filename } : undefined,
       });
     }
     await onQueueSelected(payload);
