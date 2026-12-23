@@ -5,6 +5,8 @@ import type {
   Job,
   SystemStatsResponse,
 } from '../api/types';
+import { playOutcomeSound, throwConfetti } from '../utils/celebrate';
+import { prefs } from './prefs.svelte';
 
 const NOTIFICATION_STORAGE_KEY = 'drive-downloader:browser-notifications';
 
@@ -191,6 +193,11 @@ class TransferStore {
     };
   }
 
+  private celebrate(job: Job) {
+    if (prefs.sounds) void playOutcomeSound(job.status === 'completed' ? 'completed' : 'failed');
+    if (prefs.confetti && job.status === 'completed') throwConfetti();
+  }
+
   private rescheduleStatsTimer() {
     if (this.statsTimer) {
       clearInterval(this.statsTimer);
@@ -220,6 +227,7 @@ class TransferStore {
       (job.status === 'completed' || job.status === 'failed')
     ) {
       this.lastOutcome = job;
+      this.celebrate(job);
       this.maybeDispatchBrowserNotification(job);
     }
 

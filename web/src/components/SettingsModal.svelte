@@ -1,5 +1,6 @@
 <script lang="ts">
   import { type LogVoice, prefs, setPref } from '../stores/prefs.svelte';
+  import { playOutcomeSound, throwConfetti } from '../utils/celebrate';
   import { LOG_VOICES } from '../utils/logVoices';
   import Modal from './Modal.svelte';
   import ThemePicker from './ThemePicker.svelte';
@@ -24,6 +25,24 @@
       hint="Sleeps when idle, runs during transfers"
       checked={prefs.fox}
       onChange={(on) => setPref('fox', on)}
+    />
+    <ToggleRow
+      label="Sounds"
+      hint="A chime when a transfer finishes, a low note when one fails"
+      checked={prefs.sounds}
+      onChange={(on) => {
+        setPref('sounds', on);
+        if (on) void playOutcomeSound('completed');
+      }}
+    />
+    <ToggleRow
+      label="Confetti"
+      hint="Thrown when a transfer finishes, unless your system reduces motion"
+      checked={prefs.confetti}
+      onChange={(on) => {
+        setPref('confetti', on);
+        if (on) throwConfetti();
+      }}
     />
     <label class="settings-row">
       <span>
