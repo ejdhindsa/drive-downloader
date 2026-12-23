@@ -5,7 +5,6 @@
   import BookmarkletModal from './BookmarkletModal.svelte';
   import SettingsModal from './SettingsModal.svelte';
   import TelemetryBar from './TelemetryBar.svelte';
-  import ThemeToggle from './ThemeToggle.svelte';
 
   const STORAGE_KEY = 'drive-downloader:telemetry-open';
 
@@ -168,8 +167,6 @@
       <button type="button" class="action-btn" onclick={() => (settingsOpen = true)}>
         Settings
       </button>
-
-      <ThemeToggle />
     </div>
   </div>
 
