@@ -10,6 +10,8 @@ import {
   extractInlineScriptHashes,
   registerHttpSecurity,
 } from './middleware/http-security';
+import { registerExternalApi } from './routes/external';
+import { ApiTokenStore } from './services/api-tokens';
 import { hasAnyMediaRefreshTarget, refreshMediaTargets } from './services/media-refresh';
 import { planMediaName } from './services/media-naming';
 import { hasConfiguredNotificationChannel } from './services/notifications';
@@ -71,7 +73,12 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
   }
 
   const presets = new PresetStore(config.dataDir);
-  app.addHook('onClose', async () => presets.close());
+  const tokens = new ApiTokenStore(config.dataDir);
+  app.addHook('onClose', async () => {
+    presets.close();
+    tokens.close();
+  });
+  registerExternalApi(app, { queue, presets, tokens });
 
   const statsCollector = new SystemStatsCollector(config);
   configureYtDlpCookies(config.dataDir, config.ytDlpCookiesFile);
@@ -228,6 +235,21 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
         })),
       ),
     };
+  });
+
+  app.get('/api/tokens', async () => ({ tokens: tokens.list() }));
+
+  app.post<{ Body: { name?: string } }>('/api/tokens', async (request, reply) => {
+    try {
+      return reply.code(201).send(tokens.create(request.body?.name));
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
+    }
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/tokens/:id', async (request, reply) => {
+    if (tokens.revoke(request.params.id)) return { ok: true };
+    return reply.code(404).send({ error: 'Token not found' });
   });
 
   app.get('/api/presets', async () => ({ presets: presets.list() }));

@@ -1,4 +1,5 @@
 import type {
+  ApiTokenInfo,
   AppConfigResponse,
   CreateFolderResponse,
   CreateJobsPayload,
@@ -223,4 +224,20 @@ export async function savePreset(
 
 export async function deletePreset(id: string): Promise<void> {
   await requestJson(`/api/presets/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function fetchApiTokens(): Promise<ApiTokenInfo[]> {
+  return (await requestJson<{ tokens: ApiTokenInfo[] }>('/api/tokens')).tokens;
+}
+
+export function createApiToken(name: string): Promise<{ token: string; info: ApiTokenInfo }> {
+  return requestJson('/api/tokens', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export async function revokeApiToken(id: string): Promise<void> {
+  await requestJson(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
