@@ -346,4 +346,30 @@
   .telemetry-btn.open .chevron {
     transform: rotate(180deg);
   }
+
+  @media (max-width: 40rem) {
+    .header-wrap {
+      padding-bottom: var(--uw-space-3);
+    }
+
+    .topbar {
+      gap: var(--uw-space-2);
+    }
+
+    .subtitle {
+      display: none;
+    }
+
+    .controls {
+      flex-wrap: nowrap;
+      width: 100%;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .controls > * {
+      flex-shrink: 0;
+      min-height: 2.5rem;
+    }
+  }
 </style>

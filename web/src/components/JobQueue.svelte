@@ -370,4 +370,36 @@
     flex-direction: column;
     gap: var(--uw-space-3);
   }
+
+  @media (max-width: 40rem) {
+    .queue-panel {
+      padding: var(--uw-space-3);
+      overflow-x: clip;
+    }
+
+    .queue-sub {
+      display: none;
+    }
+
+    .filter-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      width: 100%;
+    }
+
+    .filter-pill {
+      justify-content: center;
+      min-height: 2.5rem;
+      padding: var(--uw-space-1);
+    }
+
+    .search-input {
+      max-width: none;
+      min-height: 2.75rem;
+    }
+
+    .bulk-btn {
+      min-height: 2.5rem;
+    }
+  }
 </style>

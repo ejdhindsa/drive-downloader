@@ -11,6 +11,7 @@
   import type { Job } from '../api/types';
   import { toasts } from '../stores/toasts.svelte';
   import { formatBytes, formatDuration, formatEta, formatSpeed, formatStartTime } from '../utils/format';
+  import { type SwipeActions, swipe } from '../utils/swipe';
 
   interface Props {
     job: Job;
@@ -143,6 +144,17 @@
     }
   }
 
+  let swipeActions = $derived<SwipeActions>({
+    left: isActive ? undefined : () => void runAction('delete'),
+    right: canPause
+      ? () => void runAction('pause')
+      : isPaused
+        ? () => void runAction('resume')
+        : isRetryable
+          ? () => void runAction('retry')
+          : undefined,
+  });
+
   async function copyLogs() {
     try {
       await navigator.clipboard.writeText(job.logs.join('\n'));
@@ -153,7 +165,7 @@
   }
 </script>
 
-<article class="job-card status-{job.status}">
+<article class="job-card status-{job.status}" use:swipe={swipeActions}>
   <div class="job-head">
     <div class="title-block">
       <span class="kind-badge kind-{fileKind}">
@@ -743,7 +755,6 @@
 
   .job-error summary {
     cursor: pointer;
-    opacity: 0.8;
   }
 
   .card-footer {
@@ -760,6 +771,7 @@
   }
 
   .btn {
+    text-decoration: none;
     border: 1px solid var(--uw-border-default);
     background: var(--uw-bg-surface);
     color: var(--uw-fg-default);
@@ -912,5 +924,45 @@
 
   .log-line.tone-extract {
     color: var(--uw-warning-fg);
+  }
+
+  @media (max-width: 40rem) {
+    .job-card {
+      padding: var(--uw-space-3);
+      touch-action: pan-y;
+    }
+
+    .job-card:global([data-swipe='left']) {
+      border-color: var(--uw-danger-solid);
+    }
+
+    .job-card:global([data-swipe='right']) {
+      border-color: var(--uw-info-solid);
+    }
+
+    .job-url,
+    .mode-badge,
+    .step-label {
+      display: none;
+    }
+
+    .card-footer {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .actions {
+      display: grid;
+      flex: none;
+      grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+    }
+
+    .btn,
+    .logs-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 2.75rem;
+    }
   }
 </style>

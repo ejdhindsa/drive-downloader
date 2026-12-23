@@ -101,3 +101,17 @@ button.secondary:disabled {
   flex-wrap: wrap;
   gap: var(--uw-space-2);
 }
+
+@media (max-width: 40rem) {
+  /* Below 16px, iOS zooms the page when a field gets focus. */
+  input:not([type='checkbox'], [type='radio']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  button.primary,
+  button.secondary {
+    min-height: 2.75rem;
+  }
+}
