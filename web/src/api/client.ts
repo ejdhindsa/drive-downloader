@@ -9,6 +9,7 @@ import type {
   InspectPayload,
   InspectResponse,
   Job,
+  LifetimeStats,
   MediaPreviewItem,
   RefreshResponse,
   SystemStatsResponse,
@@ -240,4 +241,8 @@ export function createApiToken(name: string): Promise<{ token: string; info: Api
 
 export async function revokeApiToken(id: string): Promise<void> {
   await requestJson(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function fetchLifetimeStats(): Promise<LifetimeStats> {
+  return requestJson<LifetimeStats>('/api/stats/lifetime');
 }

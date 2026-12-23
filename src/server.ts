@@ -91,6 +91,8 @@ export async function buildApp(opts: BuildAppOptions): Promise<{
     return statsCollector.collect(disk);
   });
 
+  app.get('/api/stats/lifetime', async () => queue.getLifetimeStats());
+
   app.get('/api/config', async () => {
     const disk = await queue.getDiskStatus().catch(() => ({ freeBytes: 0, totalBytes: 0 }));
     return {

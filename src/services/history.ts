@@ -1,6 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { DuplicateMatch, Job } from '../types';
+import { MIB } from '../consts';
+import type { DuplicateMatch, Job, LifetimeStats } from '../types';
 import { closeDatabase, openDatabase } from './database';
+
+// Small files finish before a connection reaches full speed, so their rates mean nothing.
+const MIN_BYTES_FOR_SPEED = 20 * MIB;
 
 function withoutHash(rawUrl: string): string {
   const url = new URL(rawUrl);
@@ -57,6 +61,43 @@ export class TransferHistory {
           finishedAt: row.finished_at,
         }
       : undefined;
+  }
+
+  lifetime(now = Date.now()): LifetimeStats {
+    const get = <T>(sql: string, ...params: Array<string | number>) =>
+      (this.db?.prepare(sql).get(...params) ?? null) as T | null;
+    const totals = get<{ transfers: number; bytes: number; firstAt: string | null }>(
+      `SELECT COUNT(*) AS transfers, COALESCE(SUM(bytes), 0) AS bytes, MIN(finished_at) AS firstAt
+       FROM transfers`,
+    );
+    const recent = get<{ transfers: number; bytes: number }>(
+      `SELECT COUNT(*) AS transfers, COALESCE(SUM(bytes), 0) AS bytes
+       FROM transfers WHERE finished_at >= ?`,
+      new Date(now - 30 * 86_400_000).toISOString(),
+    );
+    return {
+      transfers: totals?.transfers ?? 0,
+      bytes: totals?.bytes ?? 0,
+      firstAt: totals?.firstAt ?? null,
+      last30Days: recent ?? { transfers: 0, bytes: 0 },
+      largest: get('SELECT filename, bytes FROM transfers ORDER BY bytes DESC LIMIT 1'),
+      fastest: get(
+        `SELECT filename, bytes * 1000.0 / download_ms AS bytesPerSec FROM transfers
+         WHERE bytes >= ? AND download_ms > 0 ORDER BY bytesPerSec DESC LIMIT 1`,
+        MIN_BYTES_FOR_SPEED,
+      ),
+      busiestDay: get(
+        `SELECT substr(finished_at, 1, 10) AS date, COUNT(*) AS transfers FROM transfers
+         GROUP BY date ORDER BY transfers DESC, date DESC LIMIT 1`,
+      ),
+      hosters: (this.db
+        ?.prepare(
+          `SELECT hoster AS name, COUNT(*) AS transfers, SUM(bytes) AS bytes FROM transfers
+           GROUP BY hoster ORDER BY bytes DESC LIMIT 6`,
+        )
+        .all()
+        .map((row) => ({ ...row })) ?? []) as LifetimeStats['hosters'],
+    };
   }
 
   close(): void {

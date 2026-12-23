@@ -170,6 +170,17 @@ export interface ApiTokenInfo {
   lastUsedAt: string | null;
 }
 
+export interface LifetimeStats {
+  transfers: number;
+  bytes: number;
+  firstAt: string | null;
+  last30Days: { transfers: number; bytes: number };
+  largest: { filename: string; bytes: number } | null;
+  fastest: { filename: string; bytesPerSec: number } | null;
+  busiestDay: { date: string; transfers: number } | null;
+  hosters: Array<{ name: string; transfers: number; bytes: number }>;
+}
+
 export interface DiskStatus {
   freeBytes: number;
   totalBytes: number;
