@@ -9,6 +9,18 @@ export function originPattern(rawUrl) {
   return `${protocol}//${hostname}/*`;
 }
 
+/** Runs bridge.js on the user's own server only, so its Open in browser button can reach us. */
+export async function connectToApp(serverUrl) {
+  const script = {
+    id: 'app-bridge',
+    js: ['bridge.js'],
+    matches: [originPattern(serverUrl)],
+    runAt: 'document_start',
+  };
+  await chrome.scripting.unregisterContentScripts({ ids: [script.id] }).catch(() => {});
+  await chrome.scripting.registerContentScripts([script]);
+}
+
 export class ApiError extends Error {
   constructor(message, duplicates) {
     super(message);

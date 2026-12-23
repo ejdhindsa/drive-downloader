@@ -1,4 +1,4 @@
-import { callApi, getSettings, originPattern } from './api.js';
+import { callApi, connectToApp, getSettings, originPattern } from './api.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -16,7 +16,8 @@ $('save').onclick = async () => {
     if (!granted) throw new Error('The extension needs access to your server address.');
     await callApi({ url, token }, 'GET', '/presets');
     await chrome.storage.local.set({ url, token });
-    showStatus('Connected.', 'good');
+    await connectToApp(url);
+    showStatus('Connected. Reload Drive Downloader if it is open.', 'good');
   } catch (err) {
     showStatus(err.message, 'bad');
   }
