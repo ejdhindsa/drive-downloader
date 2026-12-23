@@ -8,6 +8,7 @@ import {
   parseYtDlpInspectJson,
   parseYtDlpProgressLine,
   sanitizeYtDlpFormat,
+  sanitizeYtDlpOptions,
 } from './ytdlp';
 
 describe('yt-dlp platform detection & format validation', () => {
@@ -38,6 +39,30 @@ describe('yt-dlp platform detection & format validation', () => {
     expect(isYtDlpPlaylistUrl(new URL('https://soundcloud.com/artist/sets/mix'))).toBe(true);
     expect(isYtDlpPlaylistUrl(new URL('https://a.bandcamp.com/album/x'))).toBe(true);
     expect(isYtDlpPlaylistUrl(new URL('https://www.youtube.com/watch?v=1&list=PL1'))).toBe(false);
+  });
+
+  it('adds subtitle, metadata and sponsor options, and escapes % in filenames', () => {
+    const args = buildYtDlpDownloadArgs({
+      url: 'https://youtu.be/1',
+      outputDir: '/tmp/x',
+      format: '2160p',
+      customFilename: '100% Real.mp4',
+      options: sanitizeYtDlpOptions({ subtitles: true, metadata: true, removeSponsors: true }),
+      cookiesPath: '/tmp/cookies.txt',
+    }).join(' ');
+    expect(args).toContain('-o 100%% Real.%(ext)s');
+    expect(args).toContain('bv*[height<=2160]+ba/b[height<=2160]/b --merge-output-format mkv');
+    expect(args).toContain('--sub-langs en,en-[A-Z]{2} --convert-subs srt');
+    expect(args).toContain('--embed-chapters');
+    expect(args).toContain('--sponsorblock-remove sponsor');
+    expect(args).toMatch(/--cookies \/tmp\/cookies\.txt -- https:/);
+  });
+
+  it('rejects subtitle languages that are not language codes', () => {
+    expect(() => sanitizeYtDlpOptions({ subtitles: true, subtitleLanguage: 'all,-x' })).toThrow(
+      /Subtitle language/,
+    );
+    expect(sanitizeYtDlpOptions({ subtitles: false })).toBeUndefined();
   });
 
   it('validates ytDlpFormat presets cleanly', () => {

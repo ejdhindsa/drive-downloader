@@ -9,6 +9,7 @@
     JobSource,
     TransferMode,
     YtDlpFormat,
+    YtDlpOptions as YtDlpOptionValues,
   } from '../api/types';
   import { toasts } from '../stores/toasts.svelte';
   import { transferStore } from '../stores/transferStore.svelte';
@@ -19,6 +20,7 @@
   import FolderBrowser from './FolderBrowser.svelte';
   import HeadersEditor from './HeadersEditor.svelte';
   import LinkPickerModal from './LinkPickerModal.svelte';
+  import YtDlpOptions from './YtDlpOptions.svelte';
 
   const ADVANCED_STORAGE_KEY = 'drive-downloader:composer-advanced';
 
@@ -40,6 +42,7 @@
   let mode = $state<TransferMode>('staged');
   let conflictPolicy = $state<ConflictPolicy>('skip');
   let ytDlpFormat = $state<YtDlpFormat>('best-mp4');
+  let ytDlpOptions = $state<YtDlpOptionValues>({});
   let autoExtract = $state(true);
   let archivePassword = $state('');
   let autoRefreshJellyfin = $state(true);
@@ -90,14 +93,6 @@
 
   let topFolder = $derived(pathParts[0] ?? '');
   let nestedSubfolder = $derived(pathParts.slice(1).join('/'));
-
-  const YTDLP_PRESETS: Array<{ id: YtDlpFormat; label: string }> = [
-    { id: 'best-mp4', label: 'Best MP4' },
-    { id: '1080p', label: '1080p' },
-    { id: '720p', label: '720p' },
-    { id: 'audio-mp3', label: 'Audio MP3' },
-    { id: 'audio-m4a', label: 'Audio M4A' },
-  ];
 
   const VIDEO_PLATFORM_HOSTS = [
     'youtube.com',
@@ -327,6 +322,7 @@
       mode,
       conflictPolicy,
       ytDlpFormat: !isDirect && (hasVideoPlatformUrl || showAdvanced) ? ytDlpFormat : undefined,
+      ytDlpOptions: isDirect ? undefined : ytDlpOptions,
       autoExtract: isDirect ? false : autoExtract,
       archivePassword: !isDirect && autoExtract && archivePassword ? archivePassword : undefined,
       autoRefreshJellyfin: transferStore.hasMediaRefresh ? autoRefreshJellyfin : false,
@@ -636,29 +632,12 @@
     {/if}
 
     {#if hasVideoPlatformUrl}
-      <div class="ytdlp-box">
-        <div class="ytdlp-head">
-          <span class="field-label">Video / Audio Preset (yt-dlp)</span>
-          {#if !ytDlpAvailable}
-            <span class="ytdlp-warn">yt-dlp binary not detected on server</span>
-          {:else if isDirect}
-            <span class="ytdlp-warn">Requires Staged mode</span>
-          {/if}
-        </div>
-        <div class="preset-row">
-          {#each YTDLP_PRESETS as preset (preset.id)}
-            <button
-              type="button"
-              class="preset-btn"
-              class:selected={ytDlpFormat === preset.id}
-              disabled={isDirect}
-              onclick={() => (ytDlpFormat = preset.id)}
-            >
-              {preset.label}
-            </button>
-          {/each}
-        </div>
-      </div>
+      <YtDlpOptions
+        bind:format={ytDlpFormat}
+        bind:options={ytDlpOptions}
+        available={ytDlpAvailable}
+        disabled={isDirect}
+      />
     {/if}
 
     <FolderBrowser bind:selectedPath bind:topFolders />
@@ -828,21 +807,7 @@
           </div>
 
           {#if ytDlpAvailable && !hasVideoPlatformUrl && !isDirect}
-            <div class="field">
-              <span class="field-label">Video / Audio Preset (yt-dlp)</span>
-              <div class="preset-row">
-                {#each YTDLP_PRESETS as preset (preset.id)}
-                  <button
-                    type="button"
-                    class="preset-btn"
-                    class:selected={ytDlpFormat === preset.id}
-                    onclick={() => (ytDlpFormat = preset.id)}
-                  >
-                    {preset.label}
-                  </button>
-                {/each}
-              </div>
-            </div>
+            <YtDlpOptions bind:format={ytDlpFormat} bind:options={ytDlpOptions} available />
           {/if}
 
           <div class="toggles">
@@ -1429,68 +1394,6 @@
     background: var(--uw-brand-bg);
     border-color: var(--uw-brand-solid);
     color: var(--uw-brand-fg);
-  }
-
-  .ytdlp-box {
-    display: flex;
-    flex-direction: column;
-    gap: var(--uw-space-2);
-    padding: var(--uw-space-3);
-    border-radius: var(--uw-radius-lg);
-    border: 1px solid var(--uw-border-default);
-    background: var(--uw-bg-subtle);
-  }
-
-  .ytdlp-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--uw-space-2);
-    flex-wrap: wrap;
-  }
-
-  .ytdlp-warn {
-    font-size: 0.72rem;
-    color: var(--uw-warning-fg);
-    font-weight: var(--uw-font-weight-medium);
-  }
-
-  .preset-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--uw-space-2);
-  }
-
-  .preset-btn {
-    border: 1px solid var(--uw-border-default);
-    background: var(--uw-bg-surface);
-    color: var(--uw-fg-muted);
-    border-radius: var(--uw-radius-full);
-    padding: var(--uw-space-1) var(--uw-space-3);
-    font-family: var(--uw-font-sans);
-    font-size: var(--uw-font-size-xs);
-    font-weight: var(--uw-font-weight-semibold);
-    cursor: pointer;
-    transition:
-      background-color var(--uw-duration-fast) var(--uw-easing-standard),
-      border-color var(--uw-duration-fast) var(--uw-easing-standard),
-      color var(--uw-duration-fast) var(--uw-easing-standard);
-  }
-
-  .preset-btn:hover:not(:disabled) {
-    color: var(--uw-fg-default);
-    border-color: var(--uw-border-strong);
-  }
-
-  .preset-btn.selected {
-    background: var(--uw-brand-bg);
-    border-color: var(--uw-brand-solid);
-    color: var(--uw-brand-fg);
-  }
-
-  .preset-btn:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
   }
 
   input:disabled {

@@ -63,7 +63,7 @@ import {
   trimJobHistory,
   verifyWritableDirectory,
 } from './store';
-import { runYtDlpDownload, sanitizeYtDlpFormat } from './ytdlp';
+import { runYtDlpDownload, sanitizeYtDlpFormat, sanitizeYtDlpOptions } from './ytdlp';
 
 function parseSizeToBytes(rawValue: string, unit: string): number {
   const num = Number.parseFloat(rawValue);
@@ -448,6 +448,7 @@ export class JobQueueManager extends EventEmitter {
         ? req.conflictPolicy
         : 'skip';
     const ytDlpFormat = mode === 'staged' ? sanitizeYtDlpFormat(req.ytDlpFormat) : undefined;
+    const ytDlpOptions = mode === 'staged' ? sanitizeYtDlpOptions(req.ytDlpOptions) : undefined;
     if (mode === 'direct' && rawHeaders.length > 0) {
       throw new Error(
         'Custom HTTP headers are only supported in Staged mode (rclone copyurl applies --header globally to Google Drive API requests)',
@@ -504,6 +505,7 @@ export class JobQueueManager extends EventEmitter {
         mode,
         conflictPolicy,
         ytDlpFormat,
+        ytDlpOptions,
         autoExtract,
         autoRefreshJellyfin,
         hasArchivePassword: archivePassword && autoExtract ? true : undefined,
@@ -1353,15 +1355,18 @@ export class JobQueueManager extends EventEmitter {
     }
 
     let downloadedBytes = 0;
+    let largest = { name: downloadedEntries[0], size: -1 };
     for (const file of downloadedEntries) {
       const st = await fs.stat(path.join(jobStagingDir, file));
-      if (st.isFile()) downloadedBytes += st.size;
+      if (!st.isFile()) continue;
+      downloadedBytes += st.size;
+      if (st.size > largest.size) largest = { name: file, size: st.size };
     }
     job.sizeBytes = downloadedBytes;
 
     const entryArchive = job.autoExtract ? pickEntryArchiveFile(downloadedEntries) : null;
     if (!isMultiPart) {
-      job.resolvedFilename = downloadedEntries[0];
+      job.resolvedFilename = largest.name;
     }
     let uploadSourceDir = jobStagingDir;
 
@@ -1498,6 +1503,7 @@ export class JobQueueManager extends EventEmitter {
         url: mediaUrl,
         outputDir: stagingDir,
         format: job.ytDlpFormat,
+        options: job.ytDlpOptions,
         customFilename: overrideFilename ?? job.customFilename,
         proxyUrl: this.config.downloadProxy,
         headers,

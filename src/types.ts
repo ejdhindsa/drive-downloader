@@ -2,7 +2,23 @@ export type TransferMode = 'staged' | 'direct';
 
 export type ConflictPolicy = 'skip' | 'overwrite' | 'rename';
 
-export type YtDlpFormat = 'best-mp4' | '1080p' | '720p' | 'audio-mp3' | 'audio-m4a';
+export type YtDlpFormat =
+  | 'best'
+  | 'best-mp4'
+  | '2160p'
+  | '1440p'
+  | '1080p'
+  | '720p'
+  | 'audio-mp3'
+  | 'audio-m4a'
+  | 'audio-opus';
+
+export interface YtDlpOptions {
+  subtitles?: boolean;
+  subtitleLanguage?: string;
+  metadata?: boolean;
+  removeSponsors?: boolean;
+}
 
 export type JobStatus =
   | 'queued'
@@ -62,6 +78,7 @@ export interface Job {
   mode: TransferMode;
   conflictPolicy?: ConflictPolicy;
   ytDlpFormat?: YtDlpFormat;
+  ytDlpOptions?: YtDlpOptions;
   autoExtract: boolean;
   autoRefreshJellyfin: boolean;
   priority?: number;
@@ -109,6 +126,7 @@ export interface CreateJobsRequest {
   mode: TransferMode;
   conflictPolicy?: ConflictPolicy;
   ytDlpFormat?: YtDlpFormat;
+  ytDlpOptions?: YtDlpOptions;
   autoExtract: boolean;
   /** ISO time to start at. Omit to start as soon as a slot is free. */
   startAt?: string;
