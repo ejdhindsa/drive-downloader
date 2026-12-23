@@ -44,6 +44,10 @@ class TransferStore {
 
   activeJobs = $derived(this.jobs.filter(isActiveJob));
   activeCount = $derived(this.activeJobs.length);
+  isTransferring = $derived(
+    this.activeJobs.some((job) => job.status !== 'queued' && job.status !== 'paused'),
+  );
+  lastOutcome = $state<Job | null>(null);
 
   downloadSpeedBytesPerSec = $derived(
     this.activeJobs.reduce(
@@ -215,6 +219,7 @@ class TransferStore {
       prevStatus !== 'failed' &&
       (job.status === 'completed' || job.status === 'failed')
     ) {
+      this.lastOutcome = job;
       this.maybeDispatchBrowserNotification(job);
     }
 
