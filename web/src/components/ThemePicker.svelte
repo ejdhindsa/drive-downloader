@@ -1,24 +1,43 @@
 <script lang="ts">
-  import { THEMES, theme } from '../stores/theme.svelte';
+  import { palettes } from '@unwreck/core/theme';
+  import { MODES, theme } from '../stores/theme.svelte';
 </script>
 
 <fieldset>
   <legend>Theme</legend>
-  {#each THEMES as option (option.id)}
-    <label class:selected={theme.current === option.id}>
+  {#each palettes as { name, light, dark, brand } (name)}
+    <label class:selected={theme.palette === name}>
       <input
         type="radio"
-        name="theme"
-        value={option.id}
-        checked={theme.current === option.id}
-        onchange={() => theme.select(option.id)}
+        name="palette"
+        value={name}
+        checked={theme.palette === name}
+        onchange={() => theme.selectPalette(name)}
       />
       <span class="swatches" aria-hidden="true">
-        {#each option.swatches as color (color)}
-          <span style:background={color}></span>
-        {/each}
+        <span style:background={brand.light}></span>
+        <span style:background={brand.dark}></span>
       </span>
-      {option.label}
+      <span>
+        {light}
+        <small>{dark} in dark mode</small>
+      </span>
+    </label>
+  {/each}
+</fieldset>
+
+<fieldset>
+  <legend>Mode</legend>
+  {#each MODES as { id, label } (id)}
+    <label class:selected={theme.mode === id}>
+      <input
+        type="radio"
+        name="mode"
+        value={id}
+        checked={theme.mode === id}
+        onchange={() => theme.selectMode(id)}
+      />
+      {label}
     </label>
   {/each}
 </fieldset>
@@ -31,6 +50,10 @@
     margin: 0;
     padding: 0;
     border: 0;
+  }
+
+  fieldset + fieldset {
+    margin-top: var(--uw-space-4);
   }
 
   legend {
@@ -66,6 +89,12 @@
     position: absolute;
     opacity: 0;
     pointer-events: none;
+  }
+
+  small {
+    display: block;
+    color: var(--uw-fg-muted);
+    font-weight: var(--uw-font-weight-normal);
   }
 
   .swatches {

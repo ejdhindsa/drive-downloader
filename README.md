@@ -55,7 +55,7 @@ Every check has a button to upload the files anyway.
 ### Interface
 
 - Destination presets, a phone layout with swipes, and an installable web app.
-- Themes: Light, Dark, Auto and BlackFox.
+- Three themes, Unmown, Unburnt and Unlit, each with a light, dark and automatic mode.
 - **History** searches every finished transfer, and queues one again with the same settings.
 - **Health check** tests Drive, the disk, the tools, `yt-dlp`, alerts, Jellyfin and Audiobookshelf once a day, and alerts you when something new breaks.
 - **Traffic** estimates the data used this month, and warns at 80% and 100% of a limit you set.

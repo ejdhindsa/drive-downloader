@@ -8,10 +8,13 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Drive Downloader</title>
     <script>
+      // Moves a saved BlackFox choice to Unlit, the palette in @unwreck/core that replaced it.
       try {
         if (localStorage.getItem('drive-downloader:palette') === 'blackfox') {
-          document.documentElement.dataset.palette = 'blackfox';
+          localStorage.setItem('uw-palette', 'unlit');
+          document.documentElement.dataset.palette = 'unlit';
         }
+        localStorage.removeItem('drive-downloader:palette');
       } catch {}
     </script>
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -20,10 +23,6 @@
     <link
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=cloud_sync"
-    />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Ubuntu+Mono:wght@400;700&display=swap"
     />
   </head>
   <body>
